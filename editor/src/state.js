@@ -29,7 +29,8 @@ export const state = {
   lastHash: null,
   opCount: 0,
   doc: null, // the pdfDocument that state.id belongs to
-  restorePending: false, // restore bar shown: do not overwrite the stored work
+  ready: false, // saved work restored, or nothing to restore: the document is the student's
+  restorePending: false, // saved work still loading (or failed to): do not overwrite it
   otherTab: false, // same logbook open in another tab: autosave off here
 };
 

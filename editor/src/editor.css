@@ -614,7 +614,7 @@ body.lb-custom
 	gap: 10px 16px;
 	align-items: center;
 	width: min(620px, calc(100vw - 32px));
-	padding: 14px 16px;
+	padding: 14px 28px 14px 16px;
 	background: oklch(100% 0 none);
 	border-radius: 14px;
 	font: 13px / 1.4 var(--lb-font);
@@ -622,6 +622,25 @@ body.lb-custom
 	box-shadow:
 		0 0 0 1px var(--lb-line),
 		0 16px 40px oklch(20.99% 0.0341 263.4 / 0.24);
+}
+.lb-restore-close {
+	position: absolute;
+	top: 4px;
+	right: 4px;
+	width: 20px;
+	height: 20px;
+	padding: 0;
+	border: 0;
+	border-radius: 6px;
+	background: none;
+	color: var(--lb-muted);
+	font: 15px / 1 var(--lb-font);
+	cursor: pointer;
+}
+.lb-restore-close:hover,
+.lb-restore-close:focus-visible {
+	background: var(--lb-line);
+	color: var(--lb-ink);
 }
 .lb-restore-text {
 	flex: 1 1 260px;

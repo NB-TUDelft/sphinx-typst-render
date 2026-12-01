@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The editor's own toolbar (it replaces pdf.js's), its menus and tool modes.
 import { AnnotationEditorParamsType, AnnotationEditorType } from 'pdfjs-dist';
+import { importPdf } from './autosave.js';
 import { config } from './config.js';
 import { askConfirm } from './dialogs.js';
 import { exportPdf } from './export.js';
@@ -154,7 +155,7 @@ export function buildBar() {
       label,
     );
   ui.menu.append(
-    menuItem('lbMenuOpen', 'Import a PDF…', () => a().openFile()),
+    menuItem('lbMenuOpen', 'Import PDF', () => importPdf()),
     menuItem('lbMenuSave', 'Download to keep filling in elsewhere (tablet, PDF app)', () => a().saveCopy()),
     ...(config.showPrint ? [menuItem('lbMenuPrint', 'Print…', () => a().print())] : []),
     ...(config.showBack && config.backUrl

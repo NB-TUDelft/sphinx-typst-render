@@ -37,6 +37,9 @@ class Viewer {
   // The open document's loading task. Destroying it frees the document, as
   // the stock app's close() does (pdfLoadingTask.destroy()).
   #loadingTask = null;
+  // Set when the student opens a PDF of their own, so the editor keeps that
+  // file instead of restoring what the browser had saved for it.
+  #imported = false;
 
   constructor() {
     const container = document.getElementById('viewerContainer');
@@ -73,6 +76,13 @@ class Viewer {
     globalThis.print = () => {
       void this.print();
     };
+  }
+
+  // Whether the document just opened came from "Import PDF"; asking clears it.
+  takeImported() {
+    const imported = this.#imported;
+    this.#imported = false;
+    return imported;
   }
 
   get pagesCount() {
@@ -117,7 +127,7 @@ class Viewer {
     this.eventBus.dispatch('documentloaded', { source: this });
   }
 
-  // "Import a PDF": a PDF from this computer replaces the open one.
+  // "Import PDF": a PDF from this computer replaces the open one.
   openFile() {
     const input = Object.assign(document.createElement('input'), {
       type: 'file',
@@ -128,9 +138,11 @@ class Viewer {
       const file = input.files[0];
       input.remove();
       if (!file) return;
+      this.#imported = true;
       try {
         await this.open({ data: new Uint8Array(await file.arrayBuffer()), filename: file.name });
       } catch (error) {
+        this.#imported = false;
         this.eventBus.dispatch('documenterror', { source: this, error });
       }
     });

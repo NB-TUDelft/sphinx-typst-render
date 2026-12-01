@@ -52,7 +52,7 @@ this document" under Rules holds those rules.
 
 **Ongoing work**: what is in progress, in the order to take it up.
 
-- [Work order](040-ongoing-work/010-work-order.md) (*always read*) — The work order (`2026-11-22`): in `editor/biome.json`, add `coverage.mjs` and the download menu's script to Biome's files and drop the HTML `tabindex` exemption (the maintainer's, behind a local hook).
+- [Work order](040-ongoing-work/010-work-order.md) (*always read*) — The work order: one "Add page" button with a picker of page kinds and templates (`2026-12-01`, being designed); in `editor/biome.json`, add `coverage.mjs` and the download menu's script to Biome's files and drop the HTML `tabindex` exemption (the maintainer's, behind a local hook).
 
 **Future work**: recorded directions nobody has started.
 
@@ -64,5 +64,6 @@ this document" under Rules holds those rules.
 - [SonarQube and a knowledge base (`2026-11-22`)](060-history/010-sonarqube-and-a-knowledge-base.md) — Record (`2026-11-22`): SonarQube analysis set up, with Python coverage and the editor's coverage from its browser test, and this knowledge base started, its index script in Python and checked by the test suite; the checks run, the first two scans, and what was left open.
 - [SonarQube findings fixed (`2026-11-22`)](060-history/020-sonarqube-findings-fixed.md) — Record (`2026-11-22`): after merging `origin/main` (1.1.2), the SonarQube findings went from 133 to none and the gate passed: reliability fixes, mechanical clean-ups, the Python findings, async loops, the export, hints and wrapping split into named steps, and the viewer's `tabindex` dropped at the maintainer's choice; the browser test gained checks 19 to 21.
 - [Formatting, live hints and the coverage sum (`2026-11-22`)](060-history/030-formatting-hints-and-the-coverage-sum.md) — Record (`2026-11-22`): the broken console script dropped; the JavaScript formatted with Biome and the Python with Ruff; browser-test checks 22 to 30, which found live hints missing on every reopened export (fixed); c8's wrong sum of coverage snapshots replaced by one in `coverage.mjs`; the SonarQube gate `OK` again at 89.0% coverage on new code.
+- [Restoring saved work by itself (`2026-12-01`)](060-history/040-restoring-saved-work-by-itself.md) — Record (`2026-12-01`): saved work now comes back by itself when a document opens, since students skipped the restore button and lost what they typed next; the bar says so and offers an older save, Import PDF (asking to export first when there is work) and Start fresh, and closes with a small x; an import wins over the browser's save, which is kept as an older one; Dependabot added for the editor's pinned npm dependencies.
 
 <!-- kb-index:end -->

@@ -4,7 +4,8 @@ Builds a small Sphinx site with one fillable worksheet, opens it in the
 shipped editor, fills it in, exports it, and opens the export again to check
 that the parked editable layer comes back: same fields, same image, overflow
 pages dropped, and a second export identical to the first. It also checks
-the restore bar that offers saved work after a reload, image pages, old saves
+that saved work comes back by itself after a reload, and the bar that then
+offers an older save, an import, starting fresh, or dismissing it; image pages, old saves
 moving to their document's key, printing, and deleting saved work. Screenshots and a
 report.md go to editor-test/<date>/. Exit code 0 means PASS, 1 means FAIL.
 
@@ -154,6 +155,8 @@ def wait_editor(pg, timeout=60000):
         timeout=timeout,
     )
     pg.wait_for_selector('[name="name"], [name="preparation"]', state="attached", timeout=timeout)
+    # Saved work comes back by itself; wait until it has (or there was none).
+    pg.wait_for_function("() => window.typstRenderEditor.state().ready", timeout=timeout)
     time.sleep(1.0)
     # A document with nothing saved in this browser first offers an import.
     pg.evaluate("document.getElementById('lbWelcomeStart')?.click()")
@@ -357,20 +360,38 @@ def run_suite():
                     "14_second_export_same_pages", len(r2.pages) == len(r.pages), f"{len(r.pages)} vs {len(r2.pages)}"
                 )
 
-                # Saved work is offered back after a reload.
+                # Saved work comes back by itself after a reload, and the bar says so.
                 set_field(pg, "name", short_answer + "!")
                 pg.evaluate("window.typstRenderEditor.autosaveNow(true).then(() => true)")
                 cov.save()
                 pg.reload()
                 wait_editor(pg)
-                pg.wait_for_selector("#lbRestoreYes", state="attached", timeout=30000)
+                pg.wait_for_selector("#lbRestoreClose", state="attached", timeout=30000)
+                record(
+                    "15_saved_work_restored_by_itself",
+                    field_value(pg, "name") == short_answer + "!",
+                    f"name={field_value(pg, 'name')!r}",
+                )
                 bar = pg.evaluate("""() => {
                     const el = document.querySelector('.lb-restore');
-                    const btn = document.getElementById('lbRestoreYes');
-                    return { font: getComputedStyle(el).fontSize, btn: btn.offsetHeight };
+                    const btn = document.getElementById('lbRestoreNo');
+                    const x = document.getElementById('lbRestoreClose');
+                    return { font: getComputedStyle(el).fontSize, btn: btn.offsetHeight, x: x.offsetHeight,
+                             import: !!document.getElementById('lbRestoreImport') };
                 }""")
-                record("15_restore_bar_normal_size", bar["font"] == "13px" and bar["btn"] == 34, str(bar))
+                record(
+                    "15_restore_bar_normal_size",
+                    bar["font"] == "13px" and bar["btn"] == 34 and bar["x"] <= 22 and bar["import"],
+                    str(bar),
+                )
                 snap(pg, "03_restore_bar")
+                pg.click("#lbRestoreClose")
+                pg.wait_for_selector(".lb-restore", state="detached", timeout=5000)
+                set_field(pg, "name", short_answer)
+                saved = pg.evaluate("window.typstRenderEditor.autosaveNow().then(() => true)")
+                record(
+                    "15_dismissed_bar_autosave_runs", saved and not pg.query_selector(".lb-restore"), "x closes the bar"
+                )
 
                 record(
                     "16_no_reopen_errors",
@@ -587,23 +608,55 @@ def check_editing_flows(pg, cov, record):
     download.value.save_as(copy)
     record("29_download_editable_copy", "/AcroForm" in PdfReader(copy).trailer["/Root"], "the copy keeps its form")
 
-    # After a reload, "Restore my work" brings the saved answer back; "Start fresh" deletes the save.
+    # After a reload the saved answer is back by itself; "Import PDF" from the
+    # bar keeps the imported file and moves that save aside as an older save.
     set_field(pg, "name", "Restore me")
     pg.evaluate("window.typstRenderEditor.autosaveNow(true).then(() => true)")
     cov.save()
     pg.reload()
     wait_editor(pg)
-    pg.click("#lbRestoreYes")
-    pg.locator(".lb-toast", has_text="restored").wait_for(timeout=15000)
-    pg.wait_for_function("""() => document.querySelector('[name="name"]')?.value === 'Restore me'""", timeout=15000)
+    record("30_restored_after_reload", field_value(pg, "name") == "Restore me", f"name={field_value(pg, 'name')!r}")
+    # With work open, Import asks first: "Export first" exports, "Overwrite" picks the file.
+    pg.click("#lbRestoreImport")
+    with pg.expect_download(timeout=30000) as exported:
+        pg.click("#lbImportExport")
+        pg.click("#lbOverflowOk")  # the long answer asks where its overflow goes
+    record(
+        "31_import_offers_export_first",
+        exported.value.suggested_filename.endswith(".pdf"),
+        exported.value.suggested_filename,
+    )
+    pg.click("#lbRestoreImport")
+    with pg.expect_file_chooser(timeout=10000) as chooser:
+        pg.click("#lbImportOverwrite")
+    chooser.value.set_files(str(copy))
+    pg.locator(".lb-toast", has_text="older save").wait_for(timeout=30000)
+    wait_editor(pg)
+    saves = pg.evaluate(IDB_JS, [STORE, "dump", []])
+    older = [k for k in saves if k.startswith("prev:sheet:")]
+    record(
+        "31_import_from_bar_keeps_the_file",
+        field_value(pg, "name") != "Restore me" and "sheet" in saves and bool(older),
+        f"name={field_value(pg, 'name')!r}; saves={sorted(saves)}",
+    )
+
+    # "Start fresh" deletes the save and shows the document as it was served
+    # (here the export opened in step 08, so its own answer, not the import's).
     cov.save()
     pg.reload()
     wait_editor(pg)
+    imported_name = field_value(pg, "name")
     pg.click("#lbRestoreNo")
     pg.click(CONFIRM_OK)
     pg.wait_for_selector(".lb-restore", state="detached", timeout=10000)
+    pg.locator(".lb-toast", has_text="fresh").wait_for(timeout=15000)
+    pg.wait_for_function("v => document.querySelector('[name=name]')?.value !== v", arg=imported_name, timeout=10000)
     saves = pg.evaluate(IDB_JS, [STORE, "dump", []])
-    record("30_restore_or_start_fresh", "sheet" not in saves, f"saves after starting fresh: {sorted(saves)}")
+    record(
+        "32_start_fresh",
+        "sheet" not in saves and field_value(pg, "name") != imported_name,
+        f"name={field_value(pg, 'name')!r}; saves after starting fresh: {sorted(saves)}",
+    )
 
 
 def write_report(states):
