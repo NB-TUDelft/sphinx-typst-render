@@ -4,8 +4,27 @@ import { rgb, StandardFonts } from 'pdf-lib';
 import { askConfirm, askImagePage, askTextPage } from './dialogs.js';
 import { exerciseForPage, markAdded, transform } from './document.js';
 import { app, state } from './state.js';
-import { wrapLines } from './text.js';
-import { ansi } from './util.js';
+import { loadFontkit, loadHeadingFont, wrapLines } from './text.js';
+import { drawable } from './util.js';
+
+// An added page's heading, wrapped at the margins, and "Added page" under it;
+// returns the baseline of that last line. The heading carries the book's
+// exercise title, which can hold › – α µ and the like, so it is set in
+// Liberation Sans Bold, embedded as a subset, rather than the standard
+// Helvetica Bold, which has only WinAnsi. A character Liberation lacks
+// (Chinese, say) becomes '?' (drawable).
+async function drawHeading(pl, page, title, M, regular) {
+  const { width: W, height: H } = page.getSize();
+  pl.registerFontkit(await loadFontkit());
+  const bold = await pl.embedFont(await loadHeadingFont(), { subset: true });
+  const lines = wrapLines(drawable(bold, title), bold, 12, W - 2 * M);
+  lines.forEach((ln, i) => {
+    if (ln) page.drawText(ln, { x: M, y: H - M - 12 - i * 15, size: 12, font: bold });
+  });
+  const subY = H - M - 12 - lines.length * 15 - 2;
+  page.drawText('Added page', { x: M, y: subY, size: 8, font: regular, color: rgb(0.45, 0.45, 0.45) });
+  return subY;
+}
 
 // Added pages always go at the end of the logbook (no reordering).
 // A text page is one big text field, so what is written on it stays readable by code.
@@ -17,16 +36,9 @@ export async function insertBlankPage() {
   await transform(async (pl) => {
     const { width: W, height: H } = pl.getPage(0).getSize();
     const page = pl.insertPage(at, [W, H]);
-    const bold = await pl.embedFont(StandardFonts.HelveticaBold);
     const regular = await pl.embedFont(StandardFonts.Helvetica);
     const M = 40;
-    const head = ansi('Text for: ' + exercise);
-    const headLines = wrapLines(head, bold, 12, W - 2 * M);
-    headLines.forEach((ln, i) => {
-      if (ln) page.drawText(ln, { x: M, y: H - M - 12 - i * 15, size: 12, font: bold });
-    });
-    const subY = H - M - 12 - headLines.length * 15 - 2;
-    page.drawText('Added page', { x: M, y: subY, size: 8, font: regular, color: rgb(0.45, 0.45, 0.45) });
+    const subY = await drawHeading(pl, page, 'Text for: ' + exercise, M, regular);
     const id = 'added_text_' + Date.now().toString(36);
     const field = pl.getForm().createTextField(id);
     field.enableMultiline();
@@ -52,13 +64,7 @@ export async function insertImagePage() {
     const M = 40,
       notesH = rows > 3 ? 90 : 120,
       gap = 8;
-    const head = ansi('Image for: ' + exercise);
-    const headLines = wrapLines(head, bold, 12, W - 2 * M);
-    headLines.forEach((ln, i) => {
-      if (ln) page.drawText(ln, { x: M, y: H - M - 12 - i * 15, size: 12, font: bold });
-    });
-    const subY = H - M - 12 - headLines.length * 15 - 2;
-    page.drawText('Added page', { x: M, y: subY, size: 8, font: regular, color: rgb(0.45, 0.45, 0.45) });
+    const subY = await drawHeading(pl, page, 'Image for: ' + exercise, M, regular);
     const pageId = 'p' + Date.now().toString(36);
     const top = subY - 12,
       bottom = M + notesH + 24;
