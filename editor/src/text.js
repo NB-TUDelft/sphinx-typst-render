@@ -8,17 +8,20 @@ import { assetUrl } from './viewer.js';
 // appearance streams: once a field holds a character outside WinAnsi
 // (Ω, µ, ...) pdf.js saves every field without an appearance. The text is set
 // in Liberation Sans (one of pdf.js's standard fonts), embedded as a subset.
-let fieldFontBytes = null;
-export async function loadFieldFont() {
-  if (!fieldFontBytes) {
-    const r = await fetch(assetUrl('pdfjs/standard_fonts/LiberationSans-Regular.ttf'));
+// Added pages set their headings in its bold face the same way (pages.js).
+const fontBytes = {};
+async function loadFont(file) {
+  if (!fontBytes[file]) {
+    const r = await fetch(assetUrl(`pdfjs/standard_fonts/${file}`));
     if (!r.ok) throw new Error('could not load the font');
-    fieldFontBytes = await r.arrayBuffer();
+    fontBytes[file] = await r.arrayBuffer();
   }
-  return fieldFontBytes;
+  return fontBytes[file];
 }
+export const loadFieldFont = () => loadFont('LiberationSans-Regular.ttf');
+export const loadHeadingFont = () => loadFont('LiberationSans-Bold.ttf');
 
-// fontkit embeds that font in the export. Nothing else needs it, so the build
+// fontkit embeds these fonts. Nothing else needs it, so the build
 // splits it into a chunk of its own that loads on first use.
 export const loadFontkit = () => import('@pdf-lib/fontkit').then((m) => m.default);
 

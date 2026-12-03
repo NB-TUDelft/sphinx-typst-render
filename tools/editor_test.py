@@ -526,6 +526,10 @@ def check_editing_flows(pg, cov, record):
     # A text page goes at the end and is shown; a page the student added can be deleted.
     pages = pg.evaluate(PAGE_COUNT_JS)
     pg.click("#lbInsertBlank")
+    # A sub-part's title has a ›, and titles can hold Greek: the heading's embedded font has
+    # both, and only a character it lacks (Chinese) becomes ?. The sheet has no sub-part, so
+    # the option is renamed.
+    pg.eval_on_selector(".lb-modal select", "s => { s.selectedOptions[0].value = 'Exercise 1 › 1.1 Probe – α 中'; }")
     pg.click(TEXT_PAGE_OK)
     pg.wait_for_function(IDLE_PAGES_JS, arg=pages + 1, timeout=30000)
     added = pg.evaluate("window.typstRenderEditor.state().pageInfo.at(-1)")
@@ -535,6 +539,10 @@ def check_editing_flows(pg, cov, record):
         added["added"] and added["kind"] == "text" and shown == str(pages + 1),
         f"kind={added['kind']}, page {shown}",
     )
+    text_layer = f'.page[data-page-number="{pages + 1}"] .textLayer'
+    pg.wait_for_function("(sel) => document.querySelector(sel)?.textContent.includes('Text for')", arg=text_layer)
+    heading = pg.eval_on_selector(text_layer, "t => t.textContent")
+    record("22a_heading_keeps_font_characters", "Text for: Exercise 1 › 1.1 Probe – α ?" in heading, repr(heading))
     pg.click("#lbDeletePage")
     pg.click(CONFIRM_OK)
     pg.wait_for_function(IDLE_PAGES_JS, arg=pages, timeout=30000)

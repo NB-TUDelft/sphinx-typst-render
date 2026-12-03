@@ -8,7 +8,7 @@ import { config } from './config.js';
 import { contain } from './images.js';
 import { app, GENERAL, KEY, state } from './state.js';
 import { saveKeyOf } from './storage.js';
-import { ansi, toast } from './util.js';
+import { toast } from './util.js';
 
 // The document as bytes, with what was typed and drawn. pdf.js asks for
 // getData() rather than saveDocument() when nothing changed since it loaded.
@@ -284,7 +284,7 @@ export async function stampImage(pl, page, slot, rec, pageIndex) {
       Rect: [x, y, x + fit.w, y + fit.h],
       F: 4 | 128,
       NM: PDFString.of(slotNM(slot.name)),
-      Contents: PDFHexString.fromText(ansi('Image for: ' + slot.exercise)),
+      Contents: PDFHexString.fromText('Image for: ' + slot.exercise),
       AP: { N: ap },
     }),
   );
