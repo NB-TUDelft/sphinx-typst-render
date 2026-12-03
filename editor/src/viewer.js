@@ -16,8 +16,10 @@ import { inSequence } from './util.js';
 const HERE = new URL('.', import.meta.url);
 export const assetUrl = (path) => new URL(path, HERE).href;
 
-// The worker carries this bundle's ?v= cache key, so a new release is not
+// The release running here: the ?v= cache key that viewer.html puts on this
+// bundle (see build.mjs). The worker carries it too, so a new release is not
 // mixed with a cached worker of the previous one.
+export const RELEASE = new URL(import.meta.url).searchParams.get('v');
 GlobalWorkerOptions.workerSrc = assetUrl('pdf.worker.mjs' + new URL(import.meta.url).search);
 
 // Files a PDF may need while it loads, as the stock viewer passes them.

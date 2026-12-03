@@ -145,9 +145,17 @@ The `editor` entry opens the PDF in a page built on [pdf.js](https://mozilla.git
 that ships inside this package. It is copied to `_static/typst-editor/` (about
 6 MB) only when some page offers it. Students type into the form fields, draw,
 insert pictures, add text and image pages at the end, print, and export a PDF to
-hand in. Their work saves itself in the browser as they go, and the editor offers
-to restore it next time. The menu also downloads an editable copy, for moving to
-another computer, and leads back to the page that opened the editor.
+hand in. Their work saves itself in the browser as they go, and comes back by
+itself when they open the editor again. The menu also downloads an editable
+copy, for moving to another computer, and leads back to the page that opened the
+editor.
+
+An open editor picks up a new release of this package once the book is rebuilt
+with it. It checks the site every five minutes and whenever its tab is shown
+again, saves the work, and reloads into the new version: by itself while the tab
+is in the background, otherwise when the student presses Reload on the bar it
+shows. Every reload, by hand or by an update, comes back to the page, zoom and
+scroll the student left.
 
 It works on any fillable PDF, and two conventions in the Typst source add to it:
 
