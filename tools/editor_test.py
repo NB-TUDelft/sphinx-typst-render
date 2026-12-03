@@ -546,6 +546,16 @@ def check_editing_flows(pg, cov, record):
     pg.wait_for_function(hinted, timeout=15000)  # hints attach once the page's fields and font are read
     pg.fill('[name="name"]', "W" * 300)
     full = pg.locator(".lb-hint").inner_text(timeout=5000)
+    # The count shows from about 10 left, as "~N characters left": the first hint while the box fills up.
+    first = ""
+    for k in range(40):
+        pg.fill('[name="name"]', "W" * k)
+        first = pg.evaluate("document.querySelector('.lb-hint')?.textContent ?? ''")
+        if first:
+            break
+    left = first.removeprefix("~").removesuffix(" characters left")
+    count_ok = first == f"~{left} characters left" and left.isdigit() and 0 < int(left) <= 10 and k > 0
+    record("24a_count_from_10", count_ok, f"first hint at {k} W: {first!r}")
     pg.fill('[name="preparation"]', "A very long answer. " * 120)
     pg.wait_for_selector(".lb-mirror mark", timeout=5000)
     moving = pg.locator(".lb-hint").inner_text(timeout=5000)
