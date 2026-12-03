@@ -52,7 +52,7 @@ this document" under Rules holds those rules.
 
 **Ongoing work**: what is in progress, in the order to take it up.
 
-- [Work order](040-ongoing-work/010-work-order.md) (*always read*) — The work order: one "Add page" button with a picker of page kinds and templates (`2026-12-01`, being designed); in `editor/biome.json`, add `coverage.mjs` and the download menu's script to Biome's files and drop the HTML `tabindex` exemption (the maintainer's, behind a local hook).
+- [Work order](040-ongoing-work/010-work-order.md) (*always read*) — The work order: one "Add page" button opening a window with Image, Text and Table tabs beside a live preview (`2026-12-01`, being designed); in `editor/biome.json`, add `coverage.mjs` and the download menu's script to Biome's files and drop the HTML `tabindex` exemption (the maintainer's, behind a local hook).
 
 **Future work**: recorded directions nobody has started.
 
