@@ -58,6 +58,7 @@ async function onDocumentLoaded() {
     state.opCount = 0;
     state.lastHash = null;
     state.otherTab = false;
+    state.ready = false;
   }
   const doc = a.pdfDocument;
   if (fresh) {
@@ -140,6 +141,7 @@ globalThis.typstRenderEditor = {
   state: () =>
     structuredClone({
       id: state.id,
+      ready: state.ready,
       slots: state.slots,
       exercises: state.exercises,
       pageInfo: state.pageInfo,

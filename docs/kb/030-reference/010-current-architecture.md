@@ -4,7 +4,8 @@ summary: >-
   event hooks), `_compile.py`, `_directive.py`, `_downloads.py`,
   `_overview.py`, `_editor.py` with its generated `_editor/` bundle built from
   `editor/`, `static/` and `fonts/`; the tests, the browser test and the two
-  workflows; no console script (the template's broken one went after 1.1.2).
+  workflows; Dependabot's monthly pull requests for the editor's pinned npm
+  dependencies; no console script (the template's broken one went after 1.1.2).
 ---
 
 # Current Architecture
@@ -47,6 +48,17 @@ drives the built editor in headless Chromium through Playwright. Workflows:
 `NB-TUDelft/actions/python-publish` and runs as a dry run on every pull
 request; `editor-test.yml` runs the browser test on pull requests that touch
 the editor.
+
+The editor's npm dependencies are pinned exactly (`editor/package.json`,
+`pnpm-lock.yaml`). Dependabot (`.github/dependabot.yml`) checks them monthly
+and opens a pull request per new release, the development tools grouped into
+one; that pull request changes `editor/`, so the browser test runs on it and
+decides whether the upgrade can merge. Security fixes come through Dependabot
+security updates, which are switched on in the repository's settings, not in
+that file. A pdf.js upgrade is worth reading beyond a green test where the
+editor reaches past pdf.js's public interface: `_layerProperties` (in
+`viewer.js`, `document.js` and `export.js`), and the two pdf.js 6 workarounds
+in `slots.js` and `document.js`.
 
 The package declares no console script: it is a Sphinx extension, used
 through `conf.py`. Until 1.1.2 it declared one, left from the project

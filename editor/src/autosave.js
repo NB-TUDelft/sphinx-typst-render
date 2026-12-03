@@ -4,6 +4,7 @@
 import { config } from './config.js';
 import { askConfirm, modal } from './dialogs.js';
 import { documentBytes, reopen } from './document.js';
+import { exportPdf } from './export.js';
 import { app, state } from './state.js';
 import { setSaveBadge } from './status.js';
 import { hasBytes, idb, migrateSaves, olderSaves, PREV } from './storage.js';
@@ -33,6 +34,10 @@ export async function autosaveNow(fromTransform = false) {
   }
 }
 
+// Saved work for the document that just opened comes back by itself, so a
+// student who skips the bar cannot overwrite it with the empty document. The
+// bar then says so and offers the other ways on: an older save, an import,
+// starting fresh, or a small x to dismiss it.
 export async function offerRestore() {
   document.querySelectorAll('.lb-restore').forEach((b) => {
     b.remove();
@@ -40,48 +45,75 @@ export async function offerRestore() {
   state.restorePending = false;
   const id = state.saveKey,
     doc = state.doc;
-  await migrateSaves();
-  const rec = await idb.get(id);
-  if (state.doc !== doc) return;
-  if (!hasBytes(rec)) {
-    if (id) await welcome(doc);
+  const imported = app().takeImported();
+  try {
+    await migrateSaves();
+    const rec = await idb.get(id);
+    if (state.doc !== doc) return;
+    if (imported && id) await keepImport(id, rec, doc);
+    else if (hasBytes(rec)) await restoreSaved(id, rec, doc);
+    else if (id) void welcome(doc);
+  } finally {
+    state.ready = true;
+  }
+}
+
+const fmt = (t) => new Date(t).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+// A PDF the student imported wins over what this browser had saved: it becomes
+// the save, and the earlier save is kept as an older one they can switch back to.
+async function keepImport(id, rec, doc) {
+  try {
+    if (hasBytes(rec)) await idb.put(`${PREV}${id}:${rec.time}`, rec);
+    await idb.put(id, { bytes: await doc.getData(), time: nowIso(), filename: state.filename });
+  } catch (err) {
+    console.warn('[typst-editor] could not save the import', err);
     return;
   }
-  const older = (await olderSaves(id))[0]; // the newest older save, if any
-  const fmt = (t) => new Date(t).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-  const label = fmt(rec.time);
-  // Until the student chooses, autosave must not overwrite the stored work.
+  if (hasBytes(rec)) toast(`Your PDF is open. The work this browser had saved (${fmt(rec.time)}) is kept as an older save.`, 7000);
+}
+
+async function restoreSaved(id, rec, doc) {
+  // Until the saved work is open, autosave must not overwrite it.
   state.restorePending = true;
-  const done = () => {
-    bar.remove();
+  const blank = await doc.getData(); // the document as the book serves it, for Start fresh
+  let restored = true;
+  try {
+    await reopen(rec.bytes);
+  } catch (err) {
+    console.error('[typst-editor] restore', err);
+    state.reopening = false;
+    restored = false;
+    setSaveBadge('Autosave off: your saved work could not be opened', 'warn');
+  }
+  if (restored) state.restorePending = false;
+  const older = (await olderSaves(id))[0]; // the newest older save, if any
+  showRestoreBar({ id, rec, older, blank, restored });
+}
+
+// Opens saved bytes again and says how it went.
+async function openSaved(bytes, message) {
+  try {
+    await reopen(bytes);
     state.restorePending = false;
-  };
-  const open = async (bytes) => {
-    if (state.doc !== doc) return;
-    try {
-      await reopen(bytes);
-      toast('Work restored.');
-    } catch (err) {
-      toast('Could not restore: ' + err.message);
-    }
-  };
+    toast(message);
+  } catch (err) {
+    state.reopening = false;
+    toast('Could not open that save: ' + err.message);
+  }
+}
+
+function showRestoreBar({ id, rec, older, blank, restored }) {
+  const label = fmt(rec.time);
+  const done = () => bar.remove();
+  const text = restored
+    ? [$('strong', {}, 'Your work is restored'), $('span', {}, `From ${label}`)]
+    : [$('strong', {}, 'Your saved work could not be opened'), $('span', {}, `It is from ${label} and stays in this browser.`)];
+  // $() skips the older-save button when there is no older save.
   const bar = $(
     'div',
-    { class: 'lb-restore', role: 'alert' },
-    $('div', { class: 'lb-restore-text' }, $('strong', {}, 'Continue where you left off?'), $('span', {}, `This browser has your work on this ${config.noun} from ${label}.`)),
-    $(
-      'button',
-      {
-        id: 'lbRestoreYes',
-        type: 'button',
-        class: 'lb-btn lb-primary',
-        onclick: async () => {
-          done();
-          await open(rec.bytes);
-        },
-      },
-      'Restore my work',
-    ),
+    { class: 'lb-restore', role: 'status' },
+    $('div', { class: 'lb-restore-text' }, ...text),
     older &&
       $(
         'button',
@@ -100,11 +132,22 @@ export async function offerRestore() {
               toast('Could not switch saves: ' + err.message);
               return;
             }
-            await open(older.rec.bytes);
+            await openSaved(older.rec.bytes, 'Older save restored.');
           },
         },
         `Use older save (${fmt(older.rec.time)})`,
       ),
+    $(
+      'button',
+      {
+        id: 'lbRestoreImport',
+        type: 'button',
+        class: 'lb-btn',
+        // The bar stays until the imported file opens, in case the student cancels.
+        onclick: () => importPdf(),
+      },
+      'Import PDF',
+    ),
     $(
       'button',
       {
@@ -115,17 +158,54 @@ export async function offerRestore() {
           if (!(await askConfirm('Start fresh?', `Your saved work from ${label} will be deleted from this browser and cannot be recovered.`, 'Start fresh'))) return;
           done();
           await idb.del(id);
+          await openSaved(blank, `Started a fresh ${config.noun}.`);
         },
       },
       'Start fresh',
+    ),
+    $(
+      'button',
+      {
+        id: 'lbRestoreClose',
+        type: 'button',
+        class: 'lb-restore-close',
+        'aria-label': 'Dismiss',
+        title: 'Dismiss',
+        onclick: done,
+      },
+      '×',
     ),
   );
   document.body.append(bar);
 }
 
+// "Import PDF": a PDF from this computer replaces the open document. When the
+// student has work in it, ask first, and offer to export that work before it goes.
+export async function importPdf() {
+  const doc = app().pdfDocument;
+  const hasWork = !!doc && (doc.annotationStorage.size > 0 || state.opCount > 0 || hasBytes(await idb.get(state.saveKey)));
+  if (hasWork) {
+    const choice = await modal(
+      `You have work in this ${config.noun}`,
+      [$('p', { class: 'lb-modal-text' }, 'Importing a PDF replaces it. Export it first to keep a copy?')],
+      [
+        { text: 'Overwrite and import', id: 'lbImportOverwrite', value: 'overwrite' },
+        { text: 'Export first', primary: true, id: 'lbImportExport', value: 'export' },
+      ],
+    );
+    if (choice === 'export') {
+      await exportPdf();
+      return;
+    }
+    if (choice !== 'overwrite') return;
+  }
+  app().openFile();
+}
+
 // Nothing saved for this document in this browser: a new start, or work from
 // another browser, or cookies were cleared. Offer to import a PDF.
 let welcomed = false; // once per visit: an imported PDF must not ask again
+// Resolves once the student has chosen; offerRestore does not wait for it.
 async function welcome(doc) {
   if (welcomed) return;
   welcomed = true;
@@ -137,7 +217,7 @@ async function welcome(doc) {
       $('p', { class: 'lb-modal-text' }, `Started this ${config.noun} in another browser, or cleared your cookies? Import the PDF you downloaded or exported, and carry on from there.`),
     ],
     [
-      { text: 'Import a PDF…', id: 'lbWelcomeImport', value: 'import' },
+      { text: 'Import PDF', id: 'lbWelcomeImport', value: 'import' },
       { text: 'Start', primary: true, id: 'lbWelcomeStart', value: 'start' },
     ],
   );

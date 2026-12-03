@@ -6,9 +6,10 @@ import { $ } from './util.js';
 
 // -------------------------------------------------------------- live hints
 // While typing, measure with the same font and fitting rules as the export:
-// single-line boxes stop at what fits at 6 pt; every box shows "N characters
-// left" from 30 left; multi-line text that will not fit is marked yellow.
-const HINT_FROM = 30;
+// single-line boxes stop at what fits at 6 pt; every box shows "~N characters
+// left" from 10 left (about: the count depends on how wide the letters are);
+// multi-line text that will not fit is marked yellow.
+const HINT_FROM = 10;
 let measurer = null;
 async function liveFont() {
   if (measurer) return measurer;
@@ -224,7 +225,7 @@ function markMoving(box, text, cut) {
 function hintMessage(m) {
   if (m.moved) return 'Too long for this box. When you export, the yellow part moves to an extra page, after a full stop or a new line.';
   if (m.left <= 0) return 'This box is full. To write more, add a Text page.';
-  if (m.left <= HINT_FROM) return `${m.left} characters left`;
+  if (m.left <= HINT_FROM) return `~${m.left} characters left`;
   return null;
 }
 

@@ -1,0 +1,15 @@
+# Dependabot opens a pull request when a dependency of the editor releases a
+# new version. The versions stay pinned in editor/package.json and
+# pnpm-lock.yaml until such a pull request is merged, and the editor test
+# workflow runs the browser test on it, because it changes editor/.
+version: 2
+updates:
+  - package-ecosystem: npm # also covers pnpm, through pnpm-lock.yaml
+    directory: /editor
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 5
+    groups:
+      # Build and lint tools move together; they never ship in the bundle.
+      dev-tools:
+        dependency-type: development
