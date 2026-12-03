@@ -299,8 +299,16 @@ function renderStepper({ label, valId, decId, incId, value, canDec, canInc, onSt
   );
 }
 
+function renderCheckRow({ id, title, desc, checked, enabled, onChange }) {
+  const cb = $('input', { id, type: 'checkbox' });
+  cb.checked = Boolean(checked);
+  if (!enabled) cb.disabled = true;
+  cb.addEventListener('change', () => onChange(cb.checked));
+  return $('label', { class: `lb-check-row${enabled ? '' : ' lb-disabled'}` }, cb, $('span', { class: 'lb-check-text' }, $('strong', {}, title), $('span', {}, desc)));
+}
+
 function renderTableControls(st, block, index) {
-  const maxCols = maxTableCols((st.pageSize?.width || 595.28) - 80);
+  const maxCols = maxTableCols((st.pageSize?.width || 595.28) - 80, block.numbered);
   const canMoreCols =
     block.cols < maxCols &&
     canFit(
@@ -319,11 +327,12 @@ function renderTableControls(st, block, index) {
       st,
       st.blocks.map((b, i) => (i === index ? normalizeTable({ ...b, largeRows: true }) : b)),
     );
-
-  const largeCb = $('input', { id: 'lbTableLargeRows', type: 'checkbox' });
-  largeCb.checked = Boolean(block.largeRows);
-  if (!canLarge) largeCb.disabled = true;
-  largeCb.addEventListener('change', () => updateBlock(st, index, { largeRows: largeCb.checked }));
+  const canNumbered =
+    block.numbered ||
+    canFit(
+      st,
+      st.blocks.map((b, i) => (i === index ? normalizeTable({ ...b, numbered: true }) : b)),
+    );
 
   return $(
     'div',
@@ -353,12 +362,22 @@ function renderTableControls(st, block, index) {
         onStep: (d) => updateBlock(st, index, { rows: block.rows + d }),
       }),
     ),
-    $(
-      'label',
-      { class: `lb-check-row${canLarge ? '' : ' lb-disabled'}` },
-      largeCb,
-      $('span', { class: 'lb-check-text' }, $('strong', {}, 'Large rows'), $('span', {}, 'Room for 2 lines in each row')),
-    ),
+    renderCheckRow({
+      id: 'lbTableNumbered',
+      title: 'Row numbers (#)',
+      desc: 'Narrow numbered column (1, 2, …)',
+      checked: block.numbered,
+      enabled: canNumbered,
+      onChange: (checked) => updateBlock(st, index, { numbered: checked }),
+    }),
+    renderCheckRow({
+      id: 'lbTableLargeRows',
+      title: 'Large rows',
+      desc: 'Room for 2 lines in each row',
+      checked: block.largeRows,
+      enabled: canLarge,
+      onChange: (checked) => updateBlock(st, index, { largeRows: checked }),
+    }),
     $('p', { class: 'lb-sub-hint' }, 'Type column headings or first-column row labels right in the preview. Blank cells stay fillable.'),
   );
 }
@@ -487,6 +506,10 @@ function renderPreviewImage(st, lay, item, checkMode) {
 function renderPreviewHeaderCell(st, lay, item, hc, checkMode) {
   const cell = $('div', { class: 'lb-pv-hcell', 'data-col': hc.c });
   Object.assign(cell.style, pctStyle(toPct(hc.rect, lay.W, lay.H)));
+  if (hc.isNumber) {
+    cell.append($('span', { class: 'lb-pv-fixed-hdr lb-pv-num' }, '#'));
+    return cell;
+  }
   if (checkMode) {
     if (hc.text.trim()) cell.append($('span', { class: 'lb-pv-fixed-hdr' }, hc.text.trim()));
     else cell.append($('div', { class: 'lb-pv-fill-inner' }));
@@ -521,6 +544,10 @@ function renderPreviewHeaderCell(st, lay, item, hc, checkMode) {
 function renderPreviewBodyCell(st, sheet, lay, item, bc, checkMode) {
   const cell = $('div', { class: 'lb-pv-bcell', 'data-row': bc.r, 'data-col': bc.c });
   Object.assign(cell.style, pctStyle(toPct(bc.rect, lay.W, lay.H)));
+  if (bc.isNumber) {
+    cell.append($('span', { class: 'lb-pv-fixed-lbl lb-pv-num' }, bc.text));
+    return cell;
+  }
   if (checkMode) {
     if (bc.isLabel) cell.append($('span', { class: 'lb-pv-fixed-lbl' }, bc.text.trim()));
     else cell.append($('div', { class: 'lb-pv-fill-inner' }));

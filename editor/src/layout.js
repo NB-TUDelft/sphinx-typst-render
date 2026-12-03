@@ -13,6 +13,7 @@ export const MIN_TEXT_H = 60;
 export const MIN_IMG_ROW_H = 44;
 export const IMG_GAP = 8;
 export const MIN_COL_W = 48;
+export const NUM_COL_W = 26;
 export const MAX_TABLE_COLS = 6;
 export const MAX_TABLE_ROWS = 15;
 export const IMG_GRID_MAX = { cols: 3, rows: 6 };
@@ -55,6 +56,7 @@ export function normalizeTable(block) {
     cols,
     rows,
     largeRows: Boolean(block.largeRows),
+    numbered: Boolean(block.numbered),
     headers: Array.from({ length: cols }, (_, c) => String(srcHeaders[c] ?? '')),
     rowLabels: Array.from({ length: rows }, (_, r) => String(srcLabels[r] ?? '')),
   };
@@ -65,6 +67,7 @@ export function defaultTableBlock(opts = {}) {
     cols: 3,
     rows: 4,
     largeRows: false,
+    numbered: false,
     headers: [],
     rowLabels: [],
     ...opts,
@@ -113,14 +116,15 @@ export function estimateHeadingLines(title, availW) {
   return lines;
 }
 
-export function maxTableCols(availW) {
-  return Math.max(1, Math.min(MAX_TABLE_COLS, Math.floor(availW / MIN_COL_W)));
+export function maxTableCols(availW, numbered = false) {
+  const dataW = availW - (numbered ? NUM_COL_W : 0);
+  return Math.max(1, Math.min(MAX_TABLE_COLS, Math.floor(dataW / MIN_COL_W)));
 }
 
-export function tableColWidths(table, availW) {
+function dataColWidths(table, dataW) {
   const cols = table.cols;
-  const equal = availW / cols;
-  if (cols <= 1) return [availW];
+  const equal = dataW / cols;
+  if (cols <= 1) return [dataW];
   const longest = table.rowLabels.reduce((max, s) => {
     const t = s.trim();
     if (!t) return max;
@@ -130,10 +134,15 @@ export function tableColWidths(table, availW) {
   }, 0);
   if (longest === 0) return Array.from({ length: cols }, () => equal);
   const desired = longest * 5.2 + 16;
-  const maxFirst = Math.min(availW * 0.42, availW - (cols - 1) * MIN_COL_W);
+  const maxFirst = Math.min(dataW * 0.42, dataW - (cols - 1) * MIN_COL_W);
   const first = Math.max(equal, Math.min(desired, maxFirst));
-  const rest = (availW - first) / (cols - 1);
+  const rest = (dataW - first) / (cols - 1);
   return [first, ...Array.from({ length: cols - 1 }, () => rest)];
+}
+
+export function tableColWidths(table, availW) {
+  if (!table.numbered) return dataColWidths(table, availW);
+  return [NUM_COL_W, ...dataColWidths(table, availW - NUM_COL_W)];
 }
 
 function blockMetrics(block) {
@@ -202,18 +211,20 @@ function buildTableItem(index, block, m, top, height, availW) {
   const colWidths = tableColWidths(t, availW);
   const xs = [MARGIN];
   for (const w of colWidths) xs.push(xs.at(-1) + w);
-  const headerCells = Array.from({ length: t.cols }, (_, c) => ({
-    c,
-    rect: [xs[c], boxTop - HEADER_H, xs[c + 1], boxTop],
-    text: t.headers[c],
-  }));
+  const off = t.numbered ? 1 : 0;
+  const headerCells = [];
+  if (t.numbered) headerCells.push({ c: -1, isNumber: true, rect: [xs[0], boxTop - HEADER_H, xs[1], boxTop], text: '#' });
+  for (let c = 0; c < t.cols; c++) {
+    headerCells.push({ c, isNumber: false, rect: [xs[c + off], boxTop - HEADER_H, xs[c + off + 1], boxTop], text: t.headers[c] });
+  }
   const bodyCells = [];
   for (let r = 0; r < t.rows; r++) {
     const y2 = boxTop - HEADER_H - r * m.rowH;
     const y1 = y2 - m.rowH;
+    if (t.numbered) bodyCells.push({ r, c: -1, isNumber: true, rect: [xs[0], y1, xs[1], y2], text: String(r + 1), isLabel: true });
     for (let c = 0; c < t.cols; c++) {
       const text = c === 0 ? t.rowLabels[r] : '';
-      bodyCells.push({ r, c, rect: [xs[c], y1, xs[c + 1], y2], text, isLabel: c === 0 && text.trim().length > 0 });
+      bodyCells.push({ r, c, isNumber: false, rect: [xs[c + off], y1, xs[c + off + 1], y2], text, isLabel: c === 0 && text.trim().length > 0 });
     }
   }
   return {
@@ -225,6 +236,7 @@ function buildTableItem(index, block, m, top, height, availW) {
     cols: t.cols,
     rows: t.rows,
     largeRows: t.largeRows,
+    numbered: t.numbered,
     colWidths,
     headerH: HEADER_H,
     rowH: m.rowH,
@@ -249,8 +261,7 @@ export function layoutPage(spec, pageSize, headingLines) {
   const metrics = blocks.map(blockMetrics);
   const gaps = Math.max(0, blocks.length - 1) * BLOCK_GAP;
   const minTotal = metrics.reduce((sum, m) => sum + m.minH, 0) + gaps;
-  const colLimit = maxTableCols(availW);
-  const colsOk = metrics.every((m) => !m.table || m.table.cols <= colLimit);
+  const colsOk = metrics.every((m) => !m.table || m.table.cols <= maxTableCols(availW, m.table.numbered));
   const fits = blocks.length > 0 && availW >= MIN_COL_W && availH > 0 && minTotal <= availH + 0.01 && colsOk;
 
   const extra = Math.max(0, availH - minTotal);

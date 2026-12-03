@@ -1086,16 +1086,7 @@ body.lb-custom .annotationLayer :is(.textWidgetAnnotation, .choiceWidgetAnnotati
 	min-width: 24px;
 	text-align: center;
 }
-.lb-add-modal
-	:is(
-		.lb-preset-btn,
-		.lb-add-chip,
-		.lb-block-select,
-		.lb-icon-btn,
-		.lb-seg-btn,
-		.lb-step-btn,
-		.lb-text-input
-	):focus-visible {
+.lb-add-modal :is(.lb-preset-btn, .lb-add-chip, .lb-block-select, .lb-icon-btn, .lb-seg-btn, .lb-step-btn, .lb-text-input):focus-visible {
 	outline: 2px solid var(--lb-accent);
 	outline-offset: 1px;
 }
@@ -1304,6 +1295,13 @@ body.lb-custom .annotationLayer :is(.textWidgetAnnotation, .choiceWidgetAnnotati
 	font-weight: 400;
 	white-space: pre-wrap;
 	overflow-wrap: break-word;
+}
+.lb-pv-num {
+	width: 100%;
+	padding: 0;
+	text-align: center;
+	font-variant-numeric: tabular-nums;
+	color: var(--lb-muted);
 }
 .lb-pv-cell-hint {
 	position: absolute;

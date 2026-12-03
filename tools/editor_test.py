@@ -889,10 +889,12 @@ LAYOUT_CHECK_JS = """() => {
   ];
   const plainTbl = lp({ exercise: 'Ex 1', blocks: [{ type: 'table', cols: 4, rows: 2, rowLabels: ['', ''] }] }, A4).items[0];
   const labeledTbl = lp({ exercise: 'Ex 1', blocks: [{ type: 'table', cols: 4, rows: 2, rowLabels: ['Very long sample condition label (25 C)', ''] }] }, A4).items[0];
+  const numTbl = lp({ exercise: 'Ex 1', blocks: [{ type: 'table', cols: 3, rows: 2, numbered: true }] }, A4).items[0];
   const tooFull = lp({ exercise: 'Ex 1', blocks: [{ type: 'table', cols: 3, rows: 15, largeRows: true }, { type: 'table', cols: 3, rows: 15, largeRows: true }] }, A4);
   return {
     allValid: cases.every(valid),
     widensFirstCol: labeledTbl.colWidths[0] > plainTbl.colWidths[0],
+    narrowNumCol: numTbl.colWidths[0] === 26 && numTbl.headerCells[0].text === '#' && numTbl.bodyCells[0].text === '1',
     rejectsOverflow: !tooFull.fits,
   };
 }"""
@@ -902,7 +904,7 @@ def _check_layout_engine(pg, record):
     res = pg.evaluate(LAYOUT_CHECK_JS)
     record(
         "43_layout_engine_exhaustive",
-        res["allValid"] and res["widensFirstCol"] and res["rejectsOverflow"],
+        res["allValid"] and res["widensFirstCol"] and res["narrowNumCol"] and res["rejectsOverflow"],
         str(res),
     )
 
@@ -917,6 +919,7 @@ def _check_mixed_table_page(pg, cov, record, out, base, snap):
     pg.click(TABLE_ROWS_DEC)
     pg.click("#lbTableColsInc")
     pg.click("#lbTableColsDec")
+    pg.check("#lbTableNumbered")
     pg.fill("#lbBlockLabel", "Samples – α")
     pg.fill('.lb-pv-hdr-input[data-block="0"][data-col="0"]', "Sample")
     pg.fill(TBL_HDR1_SEL, HDR_UIN)
@@ -969,6 +972,8 @@ def _check_mixed_table_page(pg, cov, record, out, base, snap):
         and info["kind"] == "mixed"
         and slots == 2
         and len(info.get("layout", {}).get("blocks", [])) == 3
+        and info["layout"]["blocks"][0].get("numbered") is True
+        and "#" in page_txt
         and "Samples – α" in page_txt
         and HDR_UIN in page_txt
         and "Run α" in page_txt,

@@ -68,7 +68,7 @@ function drawImageBlock(ctx, item) {
   }
 }
 
-function drawFixedCellText(page, font, text, rect, multi) {
+function drawFixedCellText(page, font, text, rect, multi, centered = false) {
   const [x1, y1, x2, y2] = rect;
   const w = x2 - x1;
   const h = y2 - y1;
@@ -88,7 +88,8 @@ function drawFixedCellText(page, font, text, rect, multi) {
   }
   const single = clean.replaceAll('\n', ' ');
   const size = fitSize(font, single, false, w - 2 * padX + 4, h, 9) || MIN_PT;
-  page.drawText(single, { x: x1 + padX, y: y1 + (h - size) / 2 + size * 0.15, size, font });
+  const x = centered ? x1 + (w - font.widthOfTextAtSize(single, size)) / 2 : x1 + padX;
+  page.drawText(single, { x, y: y1 + (h - size) / 2 + size * 0.15, size, font });
 }
 
 function addCellField(ctx, name, rect, multi, tooltip) {
@@ -136,17 +137,21 @@ function drawTableGrid(page, item) {
 function drawTableBlock(ctx, item, tableNum) {
   drawBlockLabel(ctx.page, ctx.bold, item);
   drawTableGrid(ctx.page, item);
-  const headers = item.headerCells.map((h) => h.text.trim());
+  const headers = item.headerCells.filter((h) => !h.isNumber).map((h) => h.text.trim());
   for (const hc of item.headerCells) {
-    if (hc.text.trim()) {
+    if (hc.isNumber) {
+      drawFixedCellText(ctx.page, ctx.bold, '#', hc.rect, false, true);
+    } else if (hc.text.trim()) {
       drawFixedCellText(ctx.page, ctx.bold, hc.text, hc.rect, false);
     } else {
       addCellField(ctx, `added_tbl_${ctx.pageId}_t${tableNum}_h_c${hc.c + 1}`, hc.rect, false, `Table ${tableNum} · Column ${hc.c + 1} heading`);
     }
   }
-  const rowLabels = Array.from({ length: item.rows }, (_, r) => item.bodyCells[r * item.cols]?.text.trim() || '');
+  const rowLabels = Array.from({ length: item.rows }, (_, r) => item.bodyCells.find((b) => b.r === r && b.c === 0)?.text.trim() || '');
   for (const bc of item.bodyCells) {
-    if (bc.isLabel) {
+    if (bc.isNumber) {
+      drawFixedCellText(ctx.page, ctx.regular, bc.text, bc.rect, false, true);
+    } else if (bc.isLabel) {
       drawFixedCellText(ctx.page, ctx.regular, bc.text, bc.rect, item.largeRows);
     } else {
       const colName = headers[bc.c] || `Col ${bc.c + 1}`;
@@ -170,8 +175,9 @@ function pageLayoutMeta(lay) {
           cols: item.cols,
           rows: item.rows,
           largeRows: item.largeRows,
-          headers: item.headerCells.map((h) => h.text),
-          rowLabels: Array.from({ length: item.rows }, (_, r) => item.bodyCells[r * item.cols]?.text || ''),
+          numbered: item.numbered,
+          headers: item.headerCells.filter((h) => !h.isNumber).map((h) => h.text),
+          rowLabels: Array.from({ length: item.rows }, (_, r) => item.bodyCells.find((b) => b.r === r && b.c === 0)?.text || ''),
         };
       }
       if (item.type === 'image') return { type: 'image', label: item.label || null, cols: item.cols, rows: item.rows };
