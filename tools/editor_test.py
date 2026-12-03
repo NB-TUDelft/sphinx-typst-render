@@ -456,6 +456,7 @@ def run_suite():
                 )
                 check_saves_and_print(pg, cov, record)
                 check_editing_flows(pg, cov, record)
+                check_reloads(pg, cov, record, out / _editor.URI_PREFIX / "version.json")
                 cov.save()
                 ctx.close()
             finally:
@@ -675,6 +676,144 @@ def check_editing_flows(pg, cov, record):
         "sheet" not in saves and field_value(pg, "name") != imported_name,
         f"name={field_value(pg, 'name')!r}; saves after starting fresh: {sorted(saves)}",
     )
+
+
+# The viewer's place: the page shown, the zoom, and how far the document is scrolled.
+PLACE_JS = """() => ({ page: document.getElementById('lbPageNumber').value,
+    zoom: document.getElementById('lbZoomValue')?.textContent || '',
+    top: document.getElementById('viewerContainer').scrollTop })"""
+SCROLL_END_JS = """() => { const c = document.getElementById('viewerContainer');
+    c.scrollTop = c.scrollHeight - c.clientHeight - 40; }"""
+# The tab as the browser reports it once the student switches away.
+HIDE_TAB_JS = """() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+}"""
+
+
+def same_place(before, after):
+    return (
+        before["page"] == after["page"] and before["zoom"] == after["zoom"] and abs(before["top"] - after["top"]) <= 2
+    )
+
+
+def check_reloads(pg, cov, record, version_file):
+    """A reload comes back to the same place, and an open editor moves to a newly deployed one."""
+    running = json.loads(version_file.read_text(encoding="utf-8"))["version"]
+    bundle = pg.evaluate("new URL(document.querySelector('script[type=module]').src).searchParams.get('v')")
+    record("33_version_file_written", running == bundle, f"version.json={running!r}, bundle ?v={bundle!r}")
+
+    # A reload by hand comes back to the same page, zoom and scroll: here
+    # partway down an added text page.
+    pages = pg.evaluate(PAGE_COUNT_JS)
+    pg.click("#lbInsertBlank")
+    pg.click(TEXT_PAGE_OK)
+    pg.wait_for_function(IDLE_PAGES_JS, arg=pages + 1, timeout=30000)
+    pg.evaluate("window.typstRenderEditor.autosaveNow().then(() => true)")
+    for _ in range(3):
+        pg.click("#lbZoomIn")
+    time.sleep(0.5)
+    pg.evaluate(SCROLL_END_JS)
+    time.sleep(0.5)
+    before = pg.evaluate(PLACE_JS)
+    cov.save()
+    pg.reload()
+    wait_editor(pg)
+    after = pg.evaluate(PLACE_JS)
+    record(
+        "34_reload_returns_to_place",
+        before["page"] != "1" and before["top"] > 0 and same_place(before, after),
+        f"{before} -> {after}",
+    )
+
+    # Nothing happens while the site serves the release that is running.
+    found = pg.evaluate("window.typstRenderEditor.checkForUpdate()")
+    record("35_same_release_no_update", found is None and not pg.query_selector("#lbUpdate"), f"found={found!r}")
+
+    page = version_file.parent / "viewer.html"
+    served_page = page.read_text(encoding="utf-8")
+
+    def deploy(version, bundle=True):
+        """The site now serves `version`; with bundle=False only version.json says so (a stale page)."""
+        version_file.write_text(json.dumps({"version": version}) + "\n", encoding="utf-8")
+        if bundle:
+            page.write_text(served_page.replace(f"?v={running}", f"?v={version}"), encoding="utf-8")
+
+    try:
+        # A tab in use: the bar offers the reload, and the work and place come back.
+        set_field(pg, "name", "Typed before the update")
+        before = pg.evaluate(PLACE_JS)
+        deploy("99.0.0")
+        found = pg.evaluate("window.typstRenderEditor.checkForUpdate()")
+        pg.wait_for_selector("#lbUpdateReload", state="visible", timeout=10000)
+        record("36_update_bar_shown", found == "99.0.0", f"found={found!r}")
+        cov.save()
+        with pg.expect_navigation(timeout=30000):
+            pg.click("#lbUpdateReload")
+        wait_editor(pg)
+        toast = pg.locator(".lb-toast", has_text="updated").inner_text(timeout=10000)
+        after = pg.evaluate(PLACE_JS)
+        record(
+            "37_update_keeps_work_and_place",
+            field_value(pg, "name") == "Typed before the update" and same_place(before, after) and "99.0.0" in toast,
+            f"name={field_value(pg, 'name')!r}; {before} -> {after}; {toast!r}",
+        )
+
+        # A hidden tab reloads by itself, once its work is saved.
+        set_field(pg, "name", "Typed before switching tabs")
+        deploy("99.0.1")
+        pg.evaluate(HIDE_TAB_JS)
+        cov.save()
+        with pg.expect_navigation(timeout=30000):
+            pg.evaluate("() => { window.typstRenderEditor.checkForUpdate(); }")
+        wait_editor(pg)
+        toast = pg.locator(".lb-toast", has_text="updated").inner_text(timeout=10000)
+        record(
+            "38_hidden_tab_updates_by_itself",
+            field_value(pg, "name") == "Typed before switching tabs" and "99.0.1" in toast,
+            f"name={field_value(pg, 'name')!r}; {toast!r}",
+        )
+
+        # A stale page: version.json names a release the page does not load. The
+        # tab reloads by itself once, does not claim an update, and from then on
+        # only shows the bar, so it cannot reload over and over.
+        deploy("99.0.2", bundle=False)
+        pg.evaluate(HIDE_TAB_JS)
+        cov.save()
+        with pg.expect_navigation(timeout=30000):
+            pg.evaluate("() => { window.typstRenderEditor.checkForUpdate(); }")
+        wait_editor(pg)
+        claimed = pg.evaluate("[...document.querySelectorAll('.lb-toast')].some(t => t.innerText.includes('updated'))")
+        pg.evaluate(HIDE_TAB_JS)
+        found = pg.evaluate("window.typstRenderEditor.checkForUpdate()")
+        pg.wait_for_selector("#lbUpdate", state="visible", timeout=10000)
+        pg.click("#lbUpdateClose")
+        record(
+            "39_reloads_by_itself_once_per_release",
+            found == "99.0.2" and not claimed and not pg.query_selector("#lbUpdate"),
+            f"no update claimed: {not claimed}; bar shown, then put off with x",
+        )
+
+        # Work that cannot be saved is never thrown away by a reload: the bar's
+        # Reload says so and the page stays.
+        pg.evaluate("""() => { IDBObjectStore.prototype.put = function () {
+            throw new DOMException('test: the disk is full', 'QuotaExceededError'); }; }""")
+        set_field(pg, "name", "Typed while saving fails")
+        url = pg.url
+        pg.evaluate("window.typstRenderEditor.checkForUpdate()")
+        pg.click("#lbUpdateReload")
+        toast = pg.locator(".lb-toast", has_text="did not reload").inner_text(timeout=15000)
+        record(
+            "40_unsaved_work_blocks_the_reload",
+            pg.url == url and field_value(pg, "name") == "Typed while saving fails",
+            toast,
+        )
+        cov.save()
+        pg.reload()  # drops the broken IndexedDB
+        wait_editor(pg)
+    finally:
+        version_file.write_text(json.dumps({"version": running}) + "\n", encoding="utf-8")
+        page.write_text(served_page, encoding="utf-8")
 
 
 def write_report(states):

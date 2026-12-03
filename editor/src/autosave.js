@@ -10,6 +10,15 @@ import { setSaveBadge } from './status.js';
 import { hasBytes, idb, migrateSaves, olderSaves, PREV } from './storage.js';
 import { $, nowIso, toast } from './util.js';
 
+// Whether this browser's save holds the open document as it is now. A
+// document with no save key, or autosave off, is never saved.
+export function workIsSaved() {
+  const doc = app()?.pdfDocument;
+  if (!doc || doc !== state.doc || !state.saveKey || state.restorePending || state.wiped) return false;
+  if (state.opCount === 0 && doc.annotationStorage.size === 0) return true; // nothing changed
+  return state.lastHash === `${doc.annotationStorage.serializable.hash}:${state.opCount}`;
+}
+
 export async function autosaveNow(fromTransform = false) {
   const a = app(),
     doc = a?.pdfDocument;

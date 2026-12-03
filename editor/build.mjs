@@ -3,6 +3,7 @@
 // Python wheel ships. Everything comes from the npm registry:
 //
 //   viewer.html          the page, with the package version as cache key
+//   version.json         that version, read by open editors to update
 //   editor.js, chunks/   our modules, pdf.js and its viewer components and
 //                        pdf-lib, minified; fontkit is a chunk of its own
 //   editor.css           our styles, minified
@@ -80,6 +81,8 @@ await cp(path.join(nodeModule('@fontsource-variable/inter'), 'files', 'inter-lat
 // The page.
 const page = await readFile(path.join(here, 'src', 'viewer.html'), 'utf8');
 await writeFile(path.join(out, 'viewer.html'), page.replaceAll('__VERSION__', version));
+// The release the site serves, which an open editor checks to update itself (reload.js).
+await writeFile(path.join(out, 'version.json'), `${JSON.stringify({ version })}\n`);
 
 // Licences of every package that went into the bundle, from esbuild's list of
 // inputs (which also finds nested copies), plus pdf.js and Inter, whose files

@@ -26,6 +26,7 @@ import { exportPdf, flattenedBytes } from './export.js';
 import { attachHints, keepFocusThroughZoom, MAX_ZOOM, onZoom } from './hints.js';
 import { setTestFileHook } from './images.js';
 import { deleteCurrentPage, insertBlankPage, insertImagePage } from './pages.js';
+import { checkForUpdate, returnToPlace, trackPlace, watchForUpdates } from './reload.js';
 import { fillSidebar, markCurrent } from './sidebar.js';
 import { decoratePage } from './slots.js';
 import { AUTOSAVE_MS, app, state } from './state.js';
@@ -34,6 +35,8 @@ import { buildBar, syncMode, syncPage, syncTitle, syncZoom, updateDeleteButton }
 import { toast } from './util.js';
 
 setInterval(autosaveNow, AUTOSAVE_MS);
+trackPlace();
+watchForUpdates();
 
 // Tell other tabs which document is open here; the later tab turns its autosave off.
 const channel = 'BroadcastChannel' in globalThis ? new BroadcastChannel(config.storage) : null;
@@ -89,6 +92,7 @@ async function onDocumentLoaded() {
     setSaveBadge('');
     if (channel) channel.postMessage({ type: 'hello', id: state.saveKey });
     await offerRestore();
+    if (a.pdfDocument === state.doc) returnToPlace();
   }
 }
 
@@ -154,6 +158,7 @@ globalThis.typstRenderEditor = {
       return all ? [...f] : f[0] || null;
     }),
   autosaveNow,
+  checkForUpdate,
   exportPdf,
   // Export bytes with a scripted overflow choice ('all' | 'overflow' | 'shrink'), and the items it was asked about.
   exportBytesWith: async (pick) => {

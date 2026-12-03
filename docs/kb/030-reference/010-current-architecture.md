@@ -32,7 +32,8 @@ The package is `src/sphinx_typst_render/`, built with `uv_build`.
   `config.js`.
 - `_editor/`: the editor bundle. `pnpm run build` generates it from `editor/`
   and git ignores it; every wheel and sdist carries it (`RELEASING.md`, "The
-  editor bundle").
+  editor bundle"). Its `version.json` names the release, which open editors
+  read to update themselves (`editor/src/reload.js`).
 - `static/typst-render.js` and `typst-render.css`: section headers in the
   theme's download dropdown, added in the browser.
 - `fonts/`: Maple Mono, bundled.
