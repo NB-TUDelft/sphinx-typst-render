@@ -93,7 +93,7 @@ build-backend = "uv_build"
 # it up like any other file in the package. The sdist also carries the
 # editor's source, so the bundle can be rebuilt from it (see RELEASING.md).
 source-include = ["editor/**"]
-source-exclude = ["editor/node_modules", "editor/.cache"]
+source-exclude = ["editor/node_modules", "editor/.cache", "editor/coverage"]
 
 # Consumed by NB-TUDelft/actions/python-publish, which renders the conda
 # recipe from the metadata above so the conda package can never drift from the
