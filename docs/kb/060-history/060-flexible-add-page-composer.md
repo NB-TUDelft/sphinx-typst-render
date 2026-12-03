@@ -21,8 +21,7 @@ fixed single-purpose Text and Image pages (maintainer, `2026-12-03`).
 - `editor/src/layout.js` (pure geometry, no DOM or `pdf-lib`): computes block
   rectangles in PDF points for any stack of `text` (S/M/L flex weights, at
   least 60 pt), `image` (1×1 up to 3×6 grid), and `table` (1–6 columns, 1–15
-  data rows, optional narrow 26 pt `#` row-number column, optional `largeRows`,
-  first column widening for row labels) blocks
+  data rows, optional `largeRows`, first column widening for row labels) blocks
   on any page size, rejecting overflowing combinations (`fits: false`).
 - `editor/src/addpage.js` & `editor/src/dialogs.js`: replaces `askTextPage` and
   `askImagePage` with `askAddPage`, a two-column modal with the exercise picker,
