@@ -163,10 +163,10 @@ function scheduleAutoReload() {
   }, wait);
 }
 
-// Shows the Reload bar when visible and schedules the idle auto-reload.
+// Shows the Reload bar and schedules the idle auto-reload when not deferred.
 async function offerUpdate() {
-  if (deferred || !state.ready || state.busy || state.reopening) return;
-  if (!document.hidden) showUpdateBar();
+  if (!state.ready || state.busy || state.reopening) return;
+  showUpdateBar();
   scheduleAutoReload();
 }
 

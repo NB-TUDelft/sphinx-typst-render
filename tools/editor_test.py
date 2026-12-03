@@ -815,7 +815,7 @@ def check_reloads(pg, cov, record, version_file):
 
         # A visible tab waits until typing pauses, resets on new input, and then reloads cleanly.
         deploy("99.0.3")
-        pg.evaluate("window.typstRenderEditor.checkForUpdate({ idleMs: 700 })")
+        pg.evaluate("window.typstRenderEditor.checkForUpdate({ idleMs: 1200 })")
         pg.wait_for_selector("#lbUpdate", state="visible", timeout=10000)
         time.sleep(0.3)
         set_field(pg, "name", "Typed while update waited")
