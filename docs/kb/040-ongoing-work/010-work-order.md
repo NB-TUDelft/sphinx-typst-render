@@ -111,6 +111,17 @@ than a fix, record it at the end of History.
      large rows) on the page node, and its fill-in fields are named by
      table, row and column, so `LogbookFields` says which cell each answer
      is in and an exported file reopens as it was.
+   - Saved work stays readable (maintainer, `2026-12-03`): a student who
+     refreshes after a release gets the new editor and their work as it was.
+     A save is the whole log book PDF in IndexedDB (`storage.js`: a record
+     `{bytes, time}` under the log book's key, older ones under `prev:`), and
+     everything the editor knows sits in that PDF. So this PR only adds: new
+     keys and a new `kind`, never a renamed or removed key, field name, save
+     key or record shape. Pages added before it keep working as they are. A
+     test opens a log book saved by the released editor, with an added Text
+     and Image page and typed answers, and checks that it opens unchanged.
+     The other way round is checked by hand once: a save with a table page,
+     opened in the released editor, still opens with its answers.
    - `tools/editor_test.py` checks the layout exhaustively (every choice the
      window allows fits the page, nothing overlaps, the text box keeps at
      least 60 pt) and a label box that refuses a third line.

@@ -58,6 +58,7 @@ this document" under Rules holds those rules.
 
 - [Conda packages](050-future-work/010-conda-packages.md) — Conda publishing stays off until `typst` (the Python binding) and `typst-fillable` are on conda-forge; `RELEASING.md`, "Conda is off, and why", has the reasons and the steps to turn it on.
 - [A test for the download menu script](050-future-work/020-a-test-for-the-download-menu-script.md) — `static/typst-render.js` runs only in the browser and no test exercises it, so SonarQube's coverage leaves it out; a browser test of a built page would bring it in, reusing the editor test's Playwright and V8 coverage setup.
+- [Updating an open editor](050-future-work/030-updating-an-open-editor.md) — An open editor learns that a new release is out and reloads into it, after saving, back on the page the student was on (maintainer, `2026-12-03`); a static book has no server to push from, so the page asks for a small version file now and then.
 
 **History**: dated records of finished work, oldest first.
 
