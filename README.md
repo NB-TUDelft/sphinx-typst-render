@@ -144,8 +144,11 @@ A single block can choose its own with `:open: pdf, editor`. Without
 The `editor` entry opens the PDF in a page built on [pdf.js](https://mozilla.github.io/pdf.js/)
 that ships inside this package. It is copied to `_static/typst-editor/` (about
 6 MB) only when some page offers it. Students type into the form fields, draw,
-insert pictures, add text and image pages at the end, print, and export a PDF to
-hand in. Their work saves itself in the browser as they go, and comes back by
+insert pictures, add pages at the end with any mix of text boxes, image grids
+and data tables, print, and export a PDF to hand in. Added pages are drawn by
+the editor in its own fixed style rather than by Typst, so later changes to the
+book's stylesheet do not alter pages already added or change how new ones look.
+Their work saves itself in the browser as they go, and comes back by
 itself when they open the editor again. The menu also downloads an editable
 copy, for moving to another computer, and leads back to the page that opened the
 editor.

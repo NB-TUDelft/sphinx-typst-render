@@ -66,7 +66,8 @@ function breakWord(word, font, size, width, out) {
 // picks that, never below MIN_PT.
 export const MIN_PT = 6,
   PAD = 2,
-  LEAD = 1.2;
+  LEAD = 1.2,
+  DO_NOT_SCROLL = 1 << 23; // PDF field flag bit 24: stop accepting text once full
 export const boxOf = (rect) => {
   const x1 = Math.min(rect[0], rect[2]),
     x2 = Math.max(rect[0], rect[2]);
@@ -117,6 +118,24 @@ export function splitPoint(font, text, w, h, size, extraLines) {
     return best;
   };
   return lastOk([...text.matchAll(/[.!?](?=\s|$)|\n/g)].map((m) => m.index + 1)) || lastOk([...text.matchAll(/\s+/g)].map((m) => m.index));
+}
+
+// Longest prefix of `text` that fits inside a multi-line box at `size`.
+// Used by DoNotScroll boxes (such as large table cells) to stop at the end of the last line.
+export function fitPrefix(font, text, w, h, size) {
+  let lo = 0;
+  let hi = text.length;
+  let best = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (fitsAt(font, text.slice(0, mid), true, w, h, size)) {
+      best = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return best;
 }
 
 // A field's value painted into its box: `field` holds its rect, value, DA

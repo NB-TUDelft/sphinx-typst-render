@@ -25,7 +25,8 @@ import { analyse, unparked } from './document.js';
 import { exportPdf, flattenedBytes } from './export.js';
 import { attachHints, keepFocusThroughZoom, MAX_ZOOM, onZoom } from './hints.js';
 import { setTestFileHook } from './images.js';
-import { deleteCurrentPage, insertBlankPage, insertImagePage } from './pages.js';
+import { layoutPage } from './layout.js';
+import { deleteCurrentPage, insertPage } from './pages.js';
 import { checkForUpdate, isUpdateReload, returnToPlace, trackPlace, watchForUpdates } from './reload.js';
 import { fillSidebar, markCurrent } from './sidebar.js';
 import { decoratePage } from './slots.js';
@@ -169,8 +170,8 @@ globalThis.typstRenderEditor = {
     });
     return { bytes: b, asked };
   },
-  insertBlankPage,
-  insertImagePage,
+  insertPage,
+  layoutPage,
   deleteCurrentPage,
   slotInsert: (name) => document.querySelector(`.lb-slot[data-slot="${name}"] [data-act="slot-insert"]`)?.click(),
 };
