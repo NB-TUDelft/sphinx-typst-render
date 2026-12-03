@@ -51,15 +51,14 @@ than a fix, record it at the end of History.
    headings and the row labels both typed straight into the preview, and the
    rule: whatever is written there is fixed text once Add page is pressed, and
    a cell left blank stays a box to fill in later.
-   Still open: how to make people type labels there and not data. The
-   maintainer floated a small hint beside the cell, like the characters-left
-   hint ("don't enter data here yet"). Proposed: only the header row and the
-   first column take text in the preview; a click on any other cell shows a
-   hint such as "Data goes in once the page is added"; the first column
-   grows to fit its labels. Also open: whether labels can be changed after
-   the page is added without looking any different. Proposed: no, since
-   pdf.js shows a field as a field and invites accidental edits; the check
-   below, and deleting and re-adding the page, cover mistakes. For a table page only,
+   Labels, not data (agreed `2026-12-03`): only the header row and the first
+   column take text in the preview; a click on any other cell shows a small
+   hint beside it, like the characters-left hint: "Data goes in once the page
+   is added". The first column grows to fit its labels. A tip in the panel
+   says that typing in the first column makes it a label column. Labels
+   cannot be changed once the page is added (agreed `2026-12-03`): pdf.js
+   shows a field as a field and invites accidental edits; the check below,
+   and deleting and re-adding the page, cover mistakes. For a table page only,
    Add page first opens a check (maintainer, `2026-12-03`): "Check your table
    page", the page exactly as it will be inserted (no hints, written text
    fixed), with Back, which keeps every choice, and Add page. Board version 9
@@ -67,17 +66,17 @@ than a fix, record it at the end of History.
    The table tabs' width and the column list are fine as they are; the column
    list will scroll once there are many. Still open: tables with more than one
    labelling column (an R1 and R2 per row, say).
-   Fonts (`2026-12-03`): the maintainer wants any character to print, falling
-   back to a broad sans font for what Liberation Sans lacks, as Word does,
-   with proper Greek and the like. Liberation already has Greek and Cyrillic;
-   Chinese and Japanese would need a font such as Noto Sans CJK. Proposed:
-   Liberation Sans first, then Noto Sans, then Noto Sans CJK loaded only when
-   a character needs it, with pdf-lib text split into runs by font and the
-   live hints measuring with the same fonts. Open: bundle the CJK font (10 to
-   20 MB) or fetch it on first need. Added-page headings in embedded
-   Liberation Sans Bold are PR #9 (`claude/added-page-heading-font`). All of
-   this touches only pages the editor adds; the Typst-compiled PDF keeps
-   Typst's fonts.
+   Fonts (`2026-12-03`, part of this PR): any character prints, falling back
+   to a broad sans font for what Liberation Sans lacks, as Word does.
+   Liberation Sans first (it has Latin, Greek and Cyrillic), then Noto Sans,
+   then Noto Sans CJK, loaded only when a character needs it; pdf-lib text
+   is split into runs by font, and the live hints measure with the same
+   fonts. The fonts ship with the extension (maintainer, `2026-12-03`), not
+   fetched from elsewhere. They cover the labels and headings of added pages
+   and the text students type into any field, which the export flattens with
+   Liberation Sans today, so a Chinese character there now prints as an
+   empty glyph. Added-page headings already use embedded Liberation Sans
+   Bold (`f810899`, PR #9). The Typst-compiled PDF keeps Typst's fonts.
    How it gets built (proposed `2026-12-03`, not yet agreed), in blocks
    that follow the editor's modules and the PDF standard rather than one-off
    code:
@@ -104,6 +103,14 @@ than a fix, record it at the end of History.
      "~N characters left" hint (maintainer, `2026-12-03`): it just stops
      taking text. Every other box in the PDF keeps its hints. The export's overflow dialog skips these boxes,
      which can never overflow.
+   - Metadata (maintainer, `2026-12-03`), on top of what an added page has
+     now (`added`, `kind`, `exercise`, `pageId` on the page node; slots and
+     images in the Info dict; `LogbookFields` in an export; the parked
+     editable layer that opening an export restores): a table page has
+     `kind` `table` and keeps its layout (tables, columns, headings, labels,
+     large rows) on the page node, and its fill-in fields are named by
+     table, row and column, so `LogbookFields` says which cell each answer
+     is in and an exported file reopens as it was.
    - `tools/editor_test.py` checks the layout exhaustively (every choice the
      window allows fits the page, nothing overlaps, the text box keeps at
      least 60 pt) and a label box that refuses a third line.
@@ -119,8 +126,9 @@ than a fix, record it at the end of History.
      `docs/kb/050-logbooks/010-log-book-entries.md`. `hints.js` says "add a
      Text page", and `tools/editor_test.py` clicks `#lbInsertImagePage` and
      `#lbInsertBlank`; both follow the new button.
-   Work starts on a new branch from `main` once the current branch is
-   merged. Each change goes in a PR of its own (maintainer, `2026-12-03`).
+   The work is on `claude/add-page-design-notes`, PR #10, one PR for the
+   whole button (maintainer, `2026-12-03`), which merges when done. Other
+   changes go in PRs of their own.
 2. **`editor/biome.json`.** In `files.includes`, add `coverage.mjs`, so
    `pnpm run lint` checks it as it does `build.mjs`, and the download menu's
    script, `../src/sphinx_typst_render/static/*.js`, if Biome accepts a path
