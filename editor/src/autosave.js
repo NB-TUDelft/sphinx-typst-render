@@ -47,7 +47,7 @@ export async function autosaveNow(fromTransform = false) {
 // student who skips the bar cannot overwrite it with the empty document. The
 // bar then says so and offers the other ways on: an older save, an import,
 // starting fresh, or a small x to dismiss it.
-export async function offerRestore() {
+export async function offerRestore({ quiet = false } = {}) {
   document.querySelectorAll('.lb-restore').forEach((b) => {
     b.remove();
   });
@@ -60,7 +60,7 @@ export async function offerRestore() {
     const rec = await idb.get(id);
     if (state.doc !== doc) return;
     if (imported && id) await keepImport(id, rec, doc);
-    else if (hasBytes(rec)) await restoreSaved(id, rec, doc);
+    else if (hasBytes(rec)) await restoreSaved(id, rec, doc, quiet);
     else if (id) void welcome(doc);
   } finally {
     state.ready = true;
@@ -82,7 +82,7 @@ async function keepImport(id, rec, doc) {
   if (hasBytes(rec)) toast(`Your PDF is open. The work this browser had saved (${fmt(rec.time)}) is kept as an older save.`, 7000);
 }
 
-async function restoreSaved(id, rec, doc) {
+async function restoreSaved(id, rec, doc, quiet = false) {
   // Until the saved work is open, autosave must not overwrite it.
   state.restorePending = true;
   const blank = await doc.getData(); // the document as the book serves it, for Start fresh
@@ -96,6 +96,7 @@ async function restoreSaved(id, rec, doc) {
     setSaveBadge('Autosave off: your saved work could not be opened', 'warn');
   }
   if (restored) state.restorePending = false;
+  if (quiet && restored) return;
   const older = (await olderSaves(id))[0]; // the newest older save, if any
   showRestoreBar({ id, rec, older, blank, restored });
 }

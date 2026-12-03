@@ -151,11 +151,11 @@ copy, for moving to another computer, and leads back to the page that opened the
 editor.
 
 An open editor picks up a new release of this package once the book is rebuilt
-with it. It checks the site every five minutes and whenever its tab is shown
-again, saves the work, and reloads into the new version: by itself while the tab
-is in the background, otherwise when the student presses Reload on the bar it
-shows. Every reload, by hand or by an update, comes back to the page, zoom and
-scroll the student left.
+with it. It checks the site about every three minutes and when its tab is shown
+again, waits for a pause (30 s idle while visible, 5 s while hidden), saves the
+work, and reloads into the new version (or lets the student press Reload on the
+bar, or defer it with ×). Every reload, by hand or by an update, comes back to
+the page, zoom and scroll the student left.
 
 It works on any fillable PDF, and two conventions in the Typst source add to it:
 
