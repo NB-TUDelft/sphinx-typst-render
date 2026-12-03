@@ -26,7 +26,7 @@ import { exportPdf, flattenedBytes } from './export.js';
 import { attachHints, keepFocusThroughZoom, MAX_ZOOM, onZoom } from './hints.js';
 import { setTestFileHook } from './images.js';
 import { deleteCurrentPage, insertBlankPage, insertImagePage } from './pages.js';
-import { checkForUpdate, returnToPlace, trackPlace, watchForUpdates } from './reload.js';
+import { checkForUpdate, isUpdateReload, returnToPlace, trackPlace, watchForUpdates } from './reload.js';
 import { fillSidebar, markCurrent } from './sidebar.js';
 import { decoratePage } from './slots.js';
 import { AUTOSAVE_MS, app, state } from './state.js';
@@ -91,7 +91,7 @@ async function onDocumentLoaded() {
   if (fresh) {
     setSaveBadge('');
     if (channel) channel.postMessage({ type: 'hello', id: state.saveKey });
-    await offerRestore();
+    await offerRestore({ quiet: isUpdateReload() });
     if (a.pdfDocument === state.doc) returnToPlace();
   }
 }

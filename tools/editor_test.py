@@ -759,19 +759,20 @@ def check_reloads(pg, cov, record, version_file):
             f"name={field_value(pg, 'name')!r}; {before} -> {after}; {toast!r}",
         )
 
-        # A hidden tab reloads by itself, once its work is saved.
+        # A hidden tab reloads by itself after the hidden idle delay, once its work is saved.
         set_field(pg, "name", "Typed before switching tabs")
         deploy("99.0.1")
         pg.evaluate(HIDE_TAB_JS)
         cov.save()
         with pg.expect_navigation(timeout=30000):
-            pg.evaluate("() => { window.typstRenderEditor.checkForUpdate(); }")
+            pg.evaluate("() => { window.typstRenderEditor.checkForUpdate({ hiddenMs: 300 }); }")
         wait_editor(pg)
         toast = pg.locator(".lb-toast", has_text="updated").inner_text(timeout=10000)
+        restore_bar = pg.query_selector(".lb-restore")
         record(
             "38_hidden_tab_updates_by_itself",
-            field_value(pg, "name") == "Typed before switching tabs" and "99.0.1" in toast,
-            f"name={field_value(pg, 'name')!r}; {toast!r}",
+            field_value(pg, "name") == "Typed before switching tabs" and "99.0.1" in toast and not restore_bar,
+            f"name={field_value(pg, 'name')!r}; quiet={not restore_bar}; {toast!r}",
         )
 
         # A stale page: version.json names a release the page does not load. The
@@ -781,11 +782,11 @@ def check_reloads(pg, cov, record, version_file):
         pg.evaluate(HIDE_TAB_JS)
         cov.save()
         with pg.expect_navigation(timeout=30000):
-            pg.evaluate("() => { window.typstRenderEditor.checkForUpdate(); }")
+            pg.evaluate("() => { window.typstRenderEditor.checkForUpdate({ hiddenMs: 300 }); }")
         wait_editor(pg)
         claimed = pg.evaluate("[...document.querySelectorAll('.lb-toast')].some(t => t.innerText.includes('updated'))")
         pg.evaluate(HIDE_TAB_JS)
-        found = pg.evaluate("window.typstRenderEditor.checkForUpdate()")
+        found = pg.evaluate("window.typstRenderEditor.checkForUpdate({ hiddenMs: 300 })")
         pg.wait_for_selector("#lbUpdate", state="visible", timeout=10000)
         pg.click("#lbUpdateClose")
         record(
@@ -811,6 +812,41 @@ def check_reloads(pg, cov, record, version_file):
         cov.save()
         pg.reload()  # drops the broken IndexedDB
         wait_editor(pg)
+
+        # A visible tab waits until typing pauses, resets on new input, and then reloads cleanly.
+        deploy("99.0.3")
+        pg.evaluate("window.typstRenderEditor.checkForUpdate({ idleMs: 700 })")
+        pg.wait_for_selector("#lbUpdate", state="visible", timeout=10000)
+        time.sleep(0.3)
+        set_field(pg, "name", "Typed while update waited")
+        still_here = bool(pg.query_selector("#lbUpdate"))
+        cov.save()
+        with pg.expect_navigation(timeout=30000):
+            pass
+        wait_editor(pg)
+        toast = pg.locator(".lb-toast", has_text="updated").inner_text(timeout=10000)
+        record(
+            "41_visible_tab_idle_reloads",
+            still_here
+            and field_value(pg, "name") == "Typed while update waited"
+            and "99.0.3" in toast
+            and not pg.query_selector(".lb-restore"),
+            f"reset on input={still_here}; name={field_value(pg, 'name')!r}; {toast!r}",
+        )
+
+        # Dismissing the bar with Later (x) prevents auto-reload even after switching away.
+        deploy("99.0.4")
+        pg.evaluate("window.typstRenderEditor.checkForUpdate({ hiddenMs: 300 })")
+        pg.wait_for_selector("#lbUpdateClose", state="visible", timeout=10000)
+        pg.click("#lbUpdateClose")
+        pg.evaluate(HIDE_TAB_JS)
+        pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        time.sleep(0.6)
+        record(
+            "42_later_defers_auto_reload",
+            not pg.query_selector("#lbUpdate") and not pg.locator(".lb-toast", has_text="99.0.4").count(),
+            "dismissed bar stayed dismissed even after tab hidden",
+        )
     finally:
         version_file.write_text(json.dumps({"version": running}) + "\n", encoding="utf-8")
         page.write_text(served_page, encoding="utf-8")

@@ -8,20 +8,25 @@
 // the viewer goes back there. So any reload, by hand or by the update below,
 // comes back where the student was.
 //
-// Updates: the build writes version.json beside the bundle. The editor reads
-// it, bypassing the cache, when its tab is shown again and every few minutes.
-// When it names another release than the one running, the work is saved
-// first; then a hidden tab reloads by itself, and a tab in use shows a bar
-// with a Reload button, so nobody is interrupted while typing. A tab whose
-// work is not saved (autosave off in a second tab, or the save failed) never
-// reloads by itself. A static site cannot push, so this is the editor asking.
+// Updates: the build writes version.json beside the bundle. The editor checks
+// it (with cache: 'no-cache' so unchanged checks get 304) every ~3 minutes and
+// on tab focus (at most once per minute). When it names another release than
+// the one running, the editor waits until the student pauses (30 s idle on a
+// visible tab, 5 s while hidden), saves the work, re-checks safety, and
+// reloads without losing their place. A visible tab also shows a Reload bar.
+// Pressing Later (×) defers auto-reload for that release.
 
 import { autosaveNow, workIsSaved } from './autosave.js';
 import { app, state } from './state.js';
 import { $, toast } from './util.js';
 import { assetUrl, RELEASE } from './viewer.js';
 
-export const CHECK_MS = 5 * 60 * 1000;
+export const CHECK_MS = 3 * 60 * 1000;
+const JITTER_MS = 15 * 1000;
+const VISIBILITY_COOLDOWN_MS = 60 * 1000;
+export const IDLE_MS = 30 * 1000;
+export const HIDDEN_IDLE_MS = 5 * 1000;
+
 const PLACE = 'typst-editor:place:';
 const UPDATED = 'typst-editor:updated';
 const TRIED = 'typst-editor:update-tried';
@@ -64,55 +69,131 @@ function keepPlace() {
   if (place && placeKey) session.set(PLACE + placeKey, place);
 }
 
+export function isUpdateReload() {
+  return !!RELEASE && session.get(UPDATED) === RELEASE;
+}
+
+function showUpdateToast(version) {
+  const show = () => toast(`The editor was updated (version ${version}). Your work is as you left it.`, 6000);
+  if (!document.hidden) {
+    show();
+    return;
+  }
+  const onVisible = () => {
+    if (document.hidden) return;
+    document.removeEventListener('visibilitychange', onVisible);
+    show();
+  };
+  document.addEventListener('visibilitychange', onVisible);
+}
+
 // After a reload: back to the kept place, and say so if an update caused it.
 export function returnToPlace() {
-  if (!state.saveKey) return;
-  const kept = session.get(PLACE + state.saveKey);
-  session.del(PLACE + state.saveKey);
-  const page = Number(/(?:^|&)page=(\d+)/.exec(kept || '')?.[1]);
-  if (page >= 1 && page <= app().pagesCount) app().linkService.setHash(kept);
+  if (state.saveKey) {
+    const kept = session.get(PLACE + state.saveKey);
+    session.del(PLACE + state.saveKey);
+    const page = Number(/(?:^|&)page=(\d+)/.exec(kept || '')?.[1]);
+    if (page >= 1 && page <= app().pagesCount) app().linkService.setHash(kept);
+  }
   // Said only when the new release is the one running: a stale cache can
   // serve the old one again.
   const updated = session.get(UPDATED);
   session.del(UPDATED);
-  if (updated && updated === RELEASE) toast(`The editor was updated (version ${updated}). Your work is as you left it.`, 6000);
+  if (updated && updated === RELEASE) showUpdateToast(updated);
 }
 
 // ------------------------------------------------------------ updates
 let newer = null; // the release on the site, once it differs from this one
+let deferred = false; // student dismissed the update bar with "Later"
+let lastCheck = 0;
+let lastActivity = Date.now();
+let hiddenAt = document.hidden ? Date.now() : 0;
+let pollTimer = null;
+let reloadTimer = null;
+let reloading = null;
+const timing = { idleMs: IDLE_MS, hiddenMs: HIDDEN_IDLE_MS };
 
 // Asks the site which release it serves. Returns that release when it differs
 // from the running one, else null. Network trouble counts as no update.
-export async function checkForUpdate() {
+export async function checkForUpdate(opts = {}) {
+  if (opts.idleMs !== undefined) timing.idleMs = opts.idleMs;
+  if (opts.hiddenMs !== undefined) timing.hiddenMs = opts.hiddenMs;
   if (!RELEASE) return null;
+  lastCheck = Date.now();
   let served;
   try {
-    const res = await fetch(assetUrl('version.json'), { cache: 'no-store' });
+    const res = await fetch(assetUrl('version.json'), { cache: 'no-cache' });
     if (!res.ok) return null;
     served = (await res.json())?.version;
   } catch {
     return null;
   }
   if (typeof served !== 'string' || !served || served === RELEASE) return null;
+  if (newer !== served) deferred = false;
   newer = served;
+  clearTimeout(pollTimer);
+  pollTimer = null;
   await offerUpdate();
   return served;
 }
 
-// Saves, then reloads by itself if the tab is hidden, or shows the bar.
+function idleElapsed(now) {
+  if (document.hidden) {
+    if (!hiddenAt) hiddenAt = now;
+    return now - Math.max(lastActivity, hiddenAt) >= timing.hiddenMs;
+  }
+  return now - lastActivity >= timing.idleMs;
+}
+
+function canAutoReload() {
+  if (!newer || deferred || !state.ready || state.busy || state.reopening) return false;
+  if (session.get(TRIED) === newer || document.querySelector('.lb-modal') || app().pdfViewer.annotationEditorMode > 0) return false;
+  return idleElapsed(Date.now());
+}
+
+function scheduleAutoReload() {
+  clearTimeout(reloadTimer);
+  reloadTimer = null;
+  if (!newer || deferred || !state.ready || session.get(TRIED) === newer) return;
+  const now = Date.now();
+  if (document.hidden && !hiddenAt) hiddenAt = now;
+  const wait = document.hidden ? Math.max(0, timing.hiddenMs - (now - Math.max(lastActivity, hiddenAt))) : Math.max(0, timing.idleMs - (now - lastActivity));
+  reloadTimer = setTimeout(() => {
+    void reloadIfSaved(true);
+  }, wait);
+}
+
+// Shows the Reload bar when visible and schedules the idle auto-reload.
 async function offerUpdate() {
-  if (!state.ready || state.busy || state.reopening) return; // tried again at the next check
-  if (document.hidden && (await reloadIfSaved(true))) return;
-  showUpdateBar();
+  if (deferred || !state.ready || state.busy || state.reopening) return;
+  if (!document.hidden) showUpdateBar();
+  scheduleAutoReload();
 }
 
 // Reloads into the new release once the work is saved. Without a save, nothing
 // happens and the caller says so. A reload by itself is tried once per release
 // in this tab, so a stale cache cannot make it reload over and over.
 async function reloadIfSaved(byItself) {
-  // Not by itself in the middle of something: a dialog open, or the Draw tool on.
-  if (byItself && (session.get(TRIED) === newer || document.querySelector('.lb-modal') || app().pdfViewer.annotationEditorMode > 0)) return false;
+  if (reloading) {
+    if (byItself) return reloading;
+    if (await reloading) return true;
+  }
+  reloading = doReload(byItself).finally(() => {
+    reloading = null;
+  });
+  return reloading;
+}
+
+async function doReload(byItself) {
+  if (byItself && !canAutoReload()) {
+    if (newer && !deferred) scheduleAutoReload();
+    return false;
+  }
   if (state.otherTab || !(await saveNow())) return false;
+  if (byItself && !canAutoReload()) {
+    if (newer && !deferred) scheduleAutoReload();
+    return false;
+  }
   keepPlace();
   session.set(TRIED, newer);
   session.set(UPDATED, newer);
@@ -120,10 +201,23 @@ async function reloadIfSaved(byItself) {
   return true;
 }
 
+function waitWhileBusy() {
+  if (!state.busy) return Promise.resolve();
+  const deadline = Date.now() + 10000;
+  return new Promise((resolve) => {
+    const check = () => {
+      if (!state.busy || Date.now() >= deadline) resolve();
+      else setTimeout(check, 250);
+    };
+    setTimeout(check, 250);
+  });
+}
+
 // Saves the work now, waiting a little for a save or page change already
-// running, and says whether the save holds the document as it is.
+// running, flushing any active drawing, and reporting whether it is saved.
 async function saveNow() {
-  for (let i = 0; i < 40 && state.busy; i++) await new Promise((resolve) => setTimeout(resolve, 250));
+  await waitWhileBusy();
+  app().pdfViewer._layerProperties?.annotationEditorUIManager?.endCurrentEditing?.();
   await autosaveNow();
   return workIsSaved();
 }
@@ -134,26 +228,29 @@ function showUpdateBar() {
   document.querySelectorAll('.lb-restore').forEach((b) => {
     b.remove();
   });
+  const reloadBtn = $(
+    'button',
+    {
+      id: 'lbUpdateReload',
+      type: 'button',
+      class: 'lb-btn lb-primary',
+      onclick: async () => {
+        reloadBtn.disabled = true;
+        if (await reloadIfSaved(false)) return;
+        reloadBtn.disabled = false;
+        toast(
+          state.otherTab ? 'This tab does not save (it is open in another tab). Reload from the other tab.' : 'Your work could not be saved, so the editor did not reload. Export your work first.',
+          8000,
+        );
+      },
+    },
+    'Reload',
+  );
   const bar = $(
     'div',
     { id: 'lbUpdate', class: 'lb-restore', role: 'status' },
     $('div', { class: 'lb-restore-text' }, $('strong', {}, 'A new version of the editor is ready'), $('span', {}, 'Reload to use it. Your work and your place come back with it.')),
-    $(
-      'button',
-      {
-        id: 'lbUpdateReload',
-        type: 'button',
-        class: 'lb-btn lb-primary',
-        onclick: async () => {
-          if (await reloadIfSaved(false)) return;
-          toast(
-            state.otherTab ? 'This tab does not save (it is open in another tab). Reload from the other tab.' : 'Your work could not be saved, so the editor did not reload. Export your work first.',
-            8000,
-          );
-        },
-      },
-      'Reload',
-    ),
+    reloadBtn,
     $(
       'button',
       {
@@ -162,7 +259,12 @@ function showUpdateBar() {
         class: 'lb-restore-close',
         'aria-label': 'Later',
         title: 'Later',
-        onclick: () => bar.remove(),
+        onclick: () => {
+          deferred = true;
+          clearTimeout(reloadTimer);
+          reloadTimer = null;
+          bar.remove();
+        },
       },
       '×',
     ),
@@ -170,15 +272,43 @@ function showUpdateBar() {
   document.body.append(bar);
 }
 
-// Checks when the tab is shown again and every few minutes; a tab being hidden
-// with an update waiting reloads then, out of the student's way.
-export function watchForUpdates() {
-  const check = () => {
+const nextPollDelay = () => CHECK_MS + Math.round((Math.random() * 2 - 1) * JITTER_MS);
+
+function schedulePoll() {
+  clearTimeout(pollTimer);
+  pollTimer = null;
+  if (newer) return;
+  pollTimer = setTimeout(() => {
     checkForUpdate().catch((err) => console.warn('[typst-editor] update check', err));
-  };
-  setInterval(check, CHECK_MS);
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) check();
-    else if (newer) offerUpdate().catch((err) => console.warn('[typst-editor] update', err));
-  });
+    schedulePoll();
+  }, nextPollDelay());
+}
+
+function onActivity(e) {
+  if (e.target?.closest?.('#lbUpdate')) return;
+  lastActivity = Date.now();
+  if (newer && !deferred && !document.hidden) scheduleAutoReload();
+}
+
+function onVisibilityChange() {
+  if (document.hidden) {
+    hiddenAt = Date.now();
+    if (newer && !deferred) void offerUpdate();
+    return;
+  }
+  hiddenAt = 0;
+  if (newer) {
+    if (!deferred) void offerUpdate();
+    return;
+  }
+  if (Date.now() - lastCheck >= VISIBILITY_COOLDOWN_MS) {
+    checkForUpdate().catch((err) => console.warn('[typst-editor] update check', err));
+  }
+}
+
+// Checks when the tab is shown again (with cooldown) and every ~3 minutes.
+export function watchForUpdates() {
+  for (const ev of ['input', 'keydown', 'pointerdown']) document.addEventListener(ev, onActivity, true);
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  schedulePoll();
 }
