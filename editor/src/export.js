@@ -25,7 +25,7 @@ import { askOverflow } from './dialogs.js';
 import { documentBytes, exerciseAt } from './document.js';
 import { app, KEY, state } from './state.js';
 import { setSaveBadge } from './status.js';
-import { boxOf, DO_NOT_SCROLL, daSize, drawFieldText, fitSize, fitsAt, LEAD, loadFieldFont, loadFontkit, splitPoint, startSize, wrapLines } from './text.js';
+import { boxOf, daSize, drawFieldText, fitSize, fitsAt, LEAD, loadFieldFont, loadFontkit, splitPoint, startSize, wrapLines } from './text.js';
 import { nowIso, toast } from './util.js';
 
 // Prefix of the invisible labels around every answer, e.g. [[FORM:field ...]].
@@ -148,7 +148,7 @@ function flattenPage(x, page, pageIndex) {
   const info = state.pageInfo[pageIndex] || {};
   const kind = info.added ? info.kind : 'template';
   x.label(page, key, `[[${P}:page n="${pageIndex + 1}"${attr('kind', kind)}${attr('exercise', info.exercise)}]]`, 2, PH - 6);
-  x.exact.pages.push({ n: pageIndex + 1, kind, exercise: info.exercise || null, ...(info.layout ? { layout: info.layout } : {}) });
+  x.exact.pages.push({ n: pageIndex + 1, kind, exercise: info.exercise || null });
   const annots = page.node.lookup(N('Annots'));
   const list = annots instanceof PDFArray ? annots : x.ctx.obj([]);
   const here = { page, key, pageIndex, keep: [], ops: [], labels: [] };
@@ -298,7 +298,7 @@ function overflowing({ texts, font, charset }) {
   const clean = (v) => [...v.replace(/\r\n?/g, '\n')].map((c) => (c === '\n' || charset.has(c.codePointAt(0)) ? c : '?')).join('');
   const over = [];
   for (const t of texts) {
-    if (!(t.ff & 4096) || t.ff & DO_NOT_SCROLL || !t.value.trim()) continue;
+    if (!(t.ff & 4096) || !t.value.trim()) continue;
     const b = boxOf(t.rect),
       txt = clean(t.value),
       start = startSize(t.ff, daSize(t.da), b.h);

@@ -1,245 +1,92 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Pages students add at the end (any mix of text, image and table blocks),
-// drawn from the same pure layout engine (layout.js) as the Add page preview,
-// and deleting added pages.
-
-import { PDFHexString, PDFName, PDFRef, rgb, StandardFonts } from 'pdf-lib';
-import { askAddPage } from './addpage.js';
-import { askConfirm } from './dialogs.js';
+// Pages students add at the end (text pages and image pages), and deleting them.
+import { rgb, StandardFonts } from 'pdf-lib';
+import { askConfirm, askImagePage, askTextPage } from './dialogs.js';
 import { exerciseForPage, markAdded, transform } from './document.js';
-import { layoutPage, MARGIN, pageTitle } from './layout.js';
 import { app, state } from './state.js';
-import { fitSize, LEAD, loadFieldFont, loadFontkit, loadHeadingFont, MIN_PT, wrapLines } from './text.js';
+import { loadFontkit, loadHeadingFont, wrapLines } from './text.js';
 import { drawable } from './util.js';
 
-const TABLE_LINE = rgb(0.533, 0.533, 0.533);
-const HEADER_BG = rgb(0.95, 0.96, 0.97);
-const FIELD_BG = rgb(247 / 255, 249 / 255, 251 / 255);
-const FIELD_BORDER = rgb(0.667, 0.667, 0.667);
-const TEXT_BORDER = rgb(0.6, 0.6, 0.6);
-
-function drawHeading(page, bold, regular, lines, heading) {
+// An added page's heading, wrapped at the margins, and "Added page" under it;
+// returns the baseline of that last line. The heading carries the book's
+// exercise title, which can hold › – α µ and the like, so it is set in
+// Liberation Sans Bold, embedded as a subset, rather than the standard
+// Helvetica Bold, which has only WinAnsi. A character Liberation lacks
+// (Chinese, say) becomes '?' (drawable).
+async function drawHeading(pl, page, title, M, regular) {
+  const { width: W, height: H } = page.getSize();
+  pl.registerFontkit(await loadFontkit());
+  const bold = await pl.embedFont(await loadHeadingFont(), { subset: true });
+  const lines = wrapLines(drawable(bold, title), bold, 12, W - 2 * M);
   lines.forEach((ln, i) => {
-    if (ln) page.drawText(ln, { x: heading.x, y: heading.yTop - i * heading.lineStep, size: 12, font: bold });
+    if (ln) page.drawText(ln, { x: M, y: H - M - 12 - i * 15, size: 12, font: bold });
   });
-  page.drawText('Added page', { x: heading.x, y: heading.subY, size: 8, font: regular, color: rgb(0.45, 0.45, 0.45) });
+  const subY = H - M - 12 - lines.length * 15 - 2;
+  page.drawText('Added page', { x: M, y: subY, size: 8, font: regular, color: rgb(0.45, 0.45, 0.45) });
+  return subY;
 }
 
-function drawBlockLabel(page, bold, item) {
-  if (!item.label || item.labelY === null) return;
-  page.drawText(drawable(bold, item.label), { x: item.rect[0], y: item.labelY, size: 9, font: bold });
-}
-
-function drawTextBlock(ctx, item) {
-  drawBlockLabel(ctx.page, ctx.bold, item);
-  const [x1, y1, x2, y2] = item.rect;
-  const id = ctx.singleText ? `added_text_${ctx.pageId}` : `added_text_${ctx.pageId}_b${item.index + 1}`;
-  const field = ctx.pl.getForm().createTextField(id);
-  field.enableMultiline();
-  field.addToPage(ctx.page, {
-    x: x1,
-    y: y1,
-    width: x2 - x1,
-    height: y2 - y1,
-    font: ctx.formFont,
-    borderWidth: 0.5,
-    borderColor: TEXT_BORDER,
-    backgroundColor: FIELD_BG,
-  });
-  field.setFontSize(item.fontSize);
-  field.acroField.dict.set(PDFName.of('TU'), PDFHexString.fromText(item.label || ctx.title));
-}
-
-function drawImageBlock(ctx, item) {
-  drawBlockLabel(ctx.page, ctx.bold, item);
-  for (const cell of item.cells) {
-    const [x1, y1, x2, y2] = cell.rect;
-    ctx.page.drawRectangle({
-      x: x1,
-      y: y1,
-      width: x2 - x1,
-      height: y2 - y1,
-      borderWidth: 0.5,
-      borderColor: FIELD_BORDER,
-      color: FIELD_BG,
-    });
-    const prefix = ctx.singleImage ? ctx.pageId : `${ctx.pageId}_b${item.index + 1}`;
-    state.slots.push({ name: `${prefix}_r${cell.r + 1}c${cell.c + 1}`, pageId: ctx.pageId, rect: cell.rect, exercise: ctx.exercise });
-  }
-}
-
-function drawFixedCellText(page, font, text, rect, multi) {
-  const [x1, y1, x2, y2] = rect;
-  const w = x2 - x1;
-  const h = y2 - y1;
-  const padX = 4;
-  const clean = drawable(font, text.trim());
-  if (!clean) return;
-  if (multi) {
-    const pt = fitSize(font, clean, true, w - 2 * padX + 4, h, 9) || MIN_PT;
-    const lines = wrapLines(clean, font, pt, Math.max(10, w - 2 * padX));
-    const totalH = lines.length * pt * LEAD;
-    const startY = y1 + (h + totalH) / 2 - pt * 0.9;
-    lines.forEach((ln, i) => {
-      const y = startY - i * pt * LEAD;
-      if (ln && y >= y1 + 1) page.drawText(ln, { x: x1 + padX, y, size: pt, font });
-    });
-    return;
-  }
-  const single = clean.replaceAll('\n', ' ');
-  const size = fitSize(font, single, false, w - 2 * padX + 4, h, 9) || MIN_PT;
-  page.drawText(single, { x: x1 + padX, y: y1 + (h - size) / 2 + size * 0.15, size, font });
-}
-
-function addCellField(ctx, name, rect, multi, tooltip) {
-  const inset = 2;
-  const [x1, y1, x2, y2] = rect;
-  const field = ctx.pl.getForm().createTextField(name);
-  if (multi) {
-    field.enableMultiline();
-    field.disableScrolling();
-  }
-  field.addToPage(ctx.page, {
-    x: x1 + inset,
-    y: y1 + inset,
-    width: Math.max(8, x2 - x1 - 2 * inset),
-    height: Math.max(8, y2 - y1 - 2 * inset),
-    font: ctx.formFont,
-    borderWidth: 0.5,
-    borderColor: FIELD_BORDER,
-    backgroundColor: FIELD_BG,
-  });
-  field.setFontSize(9);
-  field.acroField.dict.set(PDFName.of('TU'), PDFHexString.fromText(tooltip));
-}
-
-function drawTableGrid(page, item) {
-  const [x1, y1, x2, y2] = item.rect;
-  const w = x2 - x1;
-  // Header shading.
-  page.drawRectangle({ x: x1, y: y2 - item.headerH, width: w, height: item.headerH, color: HEADER_BG });
-  // Outer border.
-  page.drawRectangle({ x: x1, y: y1, width: w, height: y2 - y1, borderWidth: 0.4, borderColor: TABLE_LINE });
-  // Horizontal row rules.
-  for (let r = 0; r < item.rows; r++) {
-    const y = y2 - item.headerH - r * item.rowH;
-    page.drawLine({ start: { x: x1, y }, end: { x: x2, y }, thickness: 0.4, color: TABLE_LINE });
-  }
-  // Vertical column rules.
-  let cx = x1;
-  for (let c = 0; c < item.colWidths.length - 1; c++) {
-    cx += item.colWidths[c];
-    page.drawLine({ start: { x: cx, y: y1 }, end: { x: cx, y: y2 }, thickness: 0.4, color: TABLE_LINE });
-  }
-}
-
-function drawTableBlock(ctx, item, tableNum) {
-  drawBlockLabel(ctx.page, ctx.bold, item);
-  drawTableGrid(ctx.page, item);
-  const headers = item.headerCells.map((h) => h.text.trim());
-  for (const hc of item.headerCells) {
-    if (hc.text.trim()) {
-      drawFixedCellText(ctx.page, ctx.bold, hc.text, hc.rect, false);
-    } else {
-      addCellField(ctx, `added_tbl_${ctx.pageId}_t${tableNum}_h_c${hc.c + 1}`, hc.rect, false, `Table ${tableNum} · Column ${hc.c + 1} heading`);
-    }
-  }
-  const rowLabels = Array.from({ length: item.rows }, (_, r) => item.bodyCells[r * item.cols]?.text.trim() || '');
-  for (const bc of item.bodyCells) {
-    if (bc.isLabel) {
-      drawFixedCellText(ctx.page, ctx.regular, bc.text, bc.rect, item.largeRows);
-    } else {
-      const colName = headers[bc.c] || `Col ${bc.c + 1}`;
-      const rowName = rowLabels[bc.r] || `Row ${bc.r + 1}`;
-      const fieldName = `added_tbl_${ctx.pageId}_t${tableNum}_r${bc.r + 1}c${bc.c + 1}`;
-      addCellField(ctx, fieldName, bc.rect, item.largeRows, `Table ${tableNum} · ${rowName} · ${colName}`);
-    }
-  }
-}
-
-function pageLayoutMeta(lay) {
-  let tableNum = 0;
-  return {
-    blocks: lay.items.map((item) => {
-      if (item.type === 'table') {
-        tableNum++;
-        return {
-          type: 'table',
-          table: tableNum,
-          label: item.label || null,
-          cols: item.cols,
-          rows: item.rows,
-          largeRows: item.largeRows,
-          headers: item.headerCells.map((h) => h.text),
-          rowLabels: Array.from({ length: item.rows }, (_, r) => item.bodyCells[r * item.cols]?.text || ''),
-        };
-      }
-      if (item.type === 'image') return { type: 'image', label: item.label || null, cols: item.cols, rows: item.rows };
-      return { type: 'text', label: item.label || null, size: item.size };
-    }),
-  };
-}
-
-// Added pages always go at the end of the document (no reordering).
-export async function insertPage() {
+// Added pages always go at the end of the logbook (no reordering).
+// A text page is one big text field, so what is written on it stays readable by code.
+export async function insertBlankPage() {
   const a = app();
   const at = a.pagesCount;
-  const firstPage = await a.pdfDocument.getPage(1);
-  const vp = firstPage.getViewport({ scale: 1 });
-  const spec = await askAddPage(exerciseForPage(a.pdfViewer.currentPageNumber - 1), { width: vp.width, height: vp.height });
-  if (!spec?.blocks?.length) return;
-
+  const exercise = await askTextPage(exerciseForPage(a.pdfViewer.currentPageNumber - 1));
+  if (!exercise) return;
   await transform(async (pl) => {
     const { width: W, height: H } = pl.getPage(0).getSize();
     const page = pl.insertPage(at, [W, H]);
-    pl.registerFontkit(await loadFontkit());
-    const [boldBytes, regBytes] = await Promise.all([loadHeadingFont(), loadFieldFont()]);
-    const [bold, regular, formFont] = await Promise.all([pl.embedFont(boldBytes, { subset: true }), pl.embedFont(regBytes, { subset: true }), pl.embedFont(StandardFonts.Helvetica)]);
-
-    const title = pageTitle(spec.blocks, spec.exercise);
-    const headLines = wrapLines(drawable(bold, title), bold, 12, W - 2 * MARGIN);
-    const lay = layoutPage(spec, { width: W, height: H }, headLines.length);
-    drawHeading(page, bold, regular, headLines, lay.heading);
-
-    const pageId = `p${Date.now().toString(36)}`;
-    const ctx = {
-      pl,
-      page,
-      bold,
-      regular,
-      formFont,
-      pageId,
-      title,
-      exercise: spec.exercise,
-      singleText: lay.items.filter((i) => i.type === 'text').length === 1,
-      singleImage: lay.items.filter((i) => i.type === 'image').length === 1,
-    };
-    let tableNum = 0;
-
-    for (const item of lay.items) {
-      if (item.type === 'text') drawTextBlock(ctx, item);
-      else if (item.type === 'image') drawImageBlock(ctx, item);
-      else {
-        tableNum++;
-        drawTableBlock(ctx, item, tableNum);
-      }
-    }
-
-    markAdded(page, lay.kind, spec.exercise, pageId, pageLayoutMeta(lay));
+    const regular = await pl.embedFont(StandardFonts.Helvetica);
+    const M = 40;
+    const subY = await drawHeading(pl, page, 'Text for: ' + exercise, M, regular);
+    const id = 'added_text_' + Date.now().toString(36);
+    const field = pl.getForm().createTextField(id);
+    field.enableMultiline();
+    const topGap = H - subY + 12;
+    field.addToPage(page, { x: M, y: M, width: W - 2 * M, height: H - M - topGap, font: regular, borderWidth: 0.5, borderColor: rgb(0.6, 0.6, 0.6), backgroundColor: rgb(0.97, 0.98, 0.98) });
+    field.setFontSize(10);
+    markAdded(page, 'text', exercise);
   }, at + 1);
 }
 
-// Remove a field from the AcroForm without going through pdf-lib's
-// form.removeField(), which calls findWidgetAppearanceRef() and throws when
-// pdf.js saved the edited field without a normal appearance stream (/AP/N).
-function dropPageField(pl, form, field) {
-  form.acroForm.removeField(field.acroField);
-  const kids = field.acroField.normalizedEntries().Kids;
-  for (let i = 0; i < kids.size(); i++) {
-    const child = kids.get(i);
-    if (child instanceof PDFRef) pl.context.delete(child);
-  }
-  pl.context.delete(field.ref);
+// An image page holds an empty grid of image boxes (1 x 1 up to 3 across, 6 down)
+// and a notes box. Each box can be filled, replaced or emptied like any template box.
+export async function insertImagePage() {
+  const at = app().pagesCount;
+  const choice = await askImagePage(exerciseForPage(app().pdfViewer.currentPageNumber - 1));
+  if (!choice) return;
+  const { exercise, cols, rows } = choice;
+  await transform(async (pl) => {
+    const { width: W, height: H } = pl.getPage(0).getSize();
+    const page = pl.insertPage(at, [W, H]);
+    const bold = await pl.embedFont(StandardFonts.HelveticaBold);
+    const regular = await pl.embedFont(StandardFonts.Helvetica);
+    const M = 40,
+      notesH = rows > 3 ? 90 : 120,
+      gap = 8;
+    const subY = await drawHeading(pl, page, 'Image for: ' + exercise, M, regular);
+    const pageId = 'p' + Date.now().toString(36);
+    const top = subY - 12,
+      bottom = M + notesH + 24;
+    const cw = (W - 2 * M - (cols - 1) * gap) / cols,
+      ch = (top - bottom - (rows - 1) * gap) / rows;
+    for (let r = 0; r < rows; r++)
+      for (let c = 0; c < cols; c++) {
+        const x = M + c * (cw + gap),
+          y = top - (r + 1) * ch - r * gap;
+        // the same box as an image box in the templates (logbook_common.typ image_slot)
+        page.drawRectangle({ x, y, width: cw, height: ch, borderWidth: 0.5, borderColor: rgb(0.667, 0.667, 0.667), color: rgb(247 / 255, 249 / 255, 251 / 255) });
+        const slot = { name: `${pageId}_r${r + 1}c${c + 1}`, pageId, rect: [x, y, x + cw, y + ch], exercise };
+        state.slots.push(slot);
+      }
+    page.drawText('Notes:', { x: M, y: M + notesH + 6, size: 9, font: bold });
+    const id = 'added_notes_' + Date.now().toString(36);
+    const notes = pl.getForm().createTextField(id);
+    notes.enableMultiline();
+    notes.addToPage(page, { x: M, y: M, width: W - 2 * M, height: notesH, font: regular, borderWidth: 0.5, borderColor: rgb(0.6, 0.6, 0.6), backgroundColor: rgb(0.97, 0.98, 0.98) });
+    notes.setFontSize(9);
+    markAdded(page, 'image', exercise, pageId);
+  }, at + 1);
 }
 
 export async function deleteCurrentPage() {
@@ -249,19 +96,19 @@ export async function deleteCurrentPage() {
   if (!(await askConfirm(`Delete page ${n}?`, 'This page and everything on it will be removed.', 'Delete page'))) return;
   await transform(
     async (pl) => {
-      // drop metadata of fields and slots on this page
+      // drop metadata of an image page's notes field on this page
       const page = pl.getPage(n - 1);
-      const form = pl.getForm();
       const widgetIds = new Set();
-      for (const f of form.getFields()) {
+      for (const f of pl.getForm().getFields()) {
         if (f.acroField.getWidgets().some((w) => String(w.P?.()) === String(page.ref))) {
           widgetIds.add(f.getName());
-          dropPageField(pl, form, f);
+          pl.getForm().removeField(f);
         }
       }
-      for (const id of widgetIds) delete state.images[`page:${id}`];
+      for (const id of widgetIds) delete state.images['page:' + id];
       if (info.id) {
-        for (const s of state.slots.filter((slot) => slot.pageId === info.id)) delete state.images[`slot:${s.name}`];
+        // image boxes on this page, and their images
+        for (const s of state.slots.filter((slot) => slot.pageId === info.id)) delete state.images['slot:' + s.name];
         state.slots = state.slots.filter((s) => s.pageId !== info.id);
       }
       pl.removePage(n - 1);

@@ -88,24 +88,23 @@ export async function analyse() {
     const v = info.lookup(PDFName.of(k));
     return v?.decodeText ? v.decodeText() : null;
   };
-  const parse = (s, fallback) => {
-    try {
-      return s ? JSON.parse(s) : fallback;
-    } catch {
-      return fallback; // corrupt metadata string: fall back safely
-    }
-  };
   state.pageInfo = pl.getPages().map((p) => {
     const added = p.node.lookup(PDFName.of(KEY.added)) === PDFBool.True;
     const kind = p.node.lookup(PDFName.of(KEY.kind));
     const ex = p.node.lookup(PDFName.of(KEY.exercise));
     const pid = p.node.lookup(PDFName.of(KEY.pageId));
-    const lay = p.node.lookup(PDFName.of(KEY.layout));
     const text = (v) => (v?.decodeText ? v.decodeText() : null);
-    return { added, kind: text(kind), exercise: text(ex), id: text(pid), layout: parse(text(lay), null) };
+    return { added, kind: text(kind), exercise: text(ex), id: text(pid) };
   });
   state.id = infoStr(KEY.id) || (a.filename || 'document.pdf').replace(/\.pdf$/i, '').replace(/[_ ]edited$/i, '');
   state.saveKey = saveKeyOf(state.id);
+  const parse = (s, fallback) => {
+    try {
+      return s ? JSON.parse(s) : fallback;
+    } catch (_) {
+      return fallback;
+    }
+  };
   state.images = parse(infoStr(KEY.images), {});
   state.exercises = await readOutline(doc);
 
@@ -293,10 +292,9 @@ export async function stampImage(pl, page, slot, rec, pageIndex) {
   state.images['slot:' + slot.name] = { ...rec.meta, kind: 'slot', slot: slot.name, exercise: slot.exercise, page: pageIndex + 1 };
 }
 
-export function markAdded(page, kind, exercise, pageId, layout) {
+export function markAdded(page, kind, exercise, pageId) {
   page.node.set(PDFName.of(KEY.added), PDFBool.True);
   if (pageId) page.node.set(PDFName.of(KEY.pageId), PDFHexString.fromText(pageId));
   page.node.set(PDFName.of(KEY.kind), PDFHexString.fromText(kind));
   if (exercise) page.node.set(PDFName.of(KEY.exercise), PDFHexString.fromText(exercise));
-  if (layout) page.node.set(PDFName.of(KEY.layout), PDFHexString.fromText(JSON.stringify(layout)));
 }
