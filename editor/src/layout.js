@@ -1,23 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Pure page layout geometry (in PDF points, origin at bottom-left) for added
-// pages. Shared by the Add page modal's live preview and pages.js's PDF writer
-// so the preview matches the inserted page by construction.
+// and edited pages. Shared by the flexible Add/Edit page modal's live preview
+// and pages.js's PDF writer so the preview matches the PDF by construction.
 
+export const A4 = { width: 595.28, height: 841.89 };
 export const MARGIN = 40;
 export const BLOCK_GAP = 12;
-export const LABEL_H = 13;
-export const HEADER_H = 22;
-export const ROW_H = 20;
-export const LARGE_ROW_H = 36;
+export const LABEL_H = 14;
+export const LABEL_MAX = 80;
+export const HEADER_H = 24;
+export const ROW_H = 24; // 16 pt fill-in box + 2 * 4 pt inset
+export const LARGE_ROW_H = 40; // 32 pt fill-in box (2 lines) + 2 * 4 pt inset
+export const CELL_INSET = 4;
 export const MIN_TEXT_H = 60;
 export const MIN_IMG_ROW_H = 44;
 export const IMG_GAP = 8;
-export const MIN_COL_W = 48;
+export const MIN_COL_W = 44;
 export const NUM_COL_W = 26;
 export const MAX_TABLE_COLS = 6;
 export const MAX_TABLE_ROWS = 15;
 export const IMG_GRID_MAX = { cols: 3, rows: 6 };
+export const NOTES_LABEL = 'Notes';
 
+const PAGE_MIN = 300;
+const PAGE_MAX = 3000;
 const TEXT_WEIGHTS = { sm: 0.45, md: 1.5, lg: 3.2 };
 const TITLE_PREFIX = {
   text: 'Text for: ',
@@ -26,39 +32,111 @@ const TITLE_PREFIX = {
   mixed: 'Page for: ',
 };
 
-const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, Math.round(n)));
+const clamp = (n, lo, hi, fallback = lo) => {
+  const v = Math.trunc(Number(n));
+  return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : fallback;
+};
+
+// The document's page size when sane, else A4 (also for a missing size).
+export function pageSize(width, height) {
+  const w = Number(width);
+  const h = Number(height);
+  const ok = (v) => Number.isFinite(v) && v >= PAGE_MIN && v <= PAGE_MAX;
+  return ok(w) && ok(h) ? { width: w, height: h } : { ...A4 };
+}
+
+// A one-line block heading ("Samples", "Notes"): single line, trimmed, capped.
+export function cleanLabel(v, fallback = '') {
+  if (typeof v !== 'string') return fallback;
+  return v.replace(/\s+/g, ' ').trim().slice(0, LABEL_MAX);
+}
+
+// Logical field and image-slot keys used in v3 LogbookPageLayout.
+export const textKey = (blockId) => `text:${blockId}`;
+export const slotKey = (blockId, r, c) => `img:${blockId}:r${r}:c${c}`;
+export const headerKey = (blockId, colId) => `tbl:${blockId}:h:c${colId}`;
+export const cellKey = (blockId, rowId, colId) => `tbl:${blockId}:r${rowId}:c${colId}`;
+
+export function nextSeqId(ids) {
+  let max = -1;
+  for (const id of ids || []) {
+    const n = Number.parseInt(String(id ?? ''), 10);
+    if (Number.isFinite(n) && n > max) max = n;
+  }
+  return String(max + 1);
+}
+
+export const nextBlockId = (blocks) => nextSeqId((blocks || []).map((b) => b?.id));
+
+function normalizeIds(rawIds, count) {
+  const out = [];
+  const seen = new Set();
+  if (Array.isArray(rawIds)) {
+    for (const raw of rawIds) {
+      if (out.length >= count) break;
+      const clean = String(raw ?? '').replace(/[^a-zA-Z0-9-]/g, '');
+      if (clean && !seen.has(clean)) {
+        seen.add(clean);
+        out.push(clean);
+      }
+    }
+  }
+  while (out.length < count) {
+    const next = nextSeqId(out);
+    seen.add(next);
+    out.push(next);
+  }
+  return out;
+}
 
 export function defaultTextBlock(opts = {}) {
   return {
+    id: opts.id ? String(opts.id) : '0',
     type: 'text',
-    label: opts.label ?? '',
+    label: cleanLabel(opts.label, ''),
     size: TEXT_WEIGHTS[opts.size] ? opts.size : 'md',
   };
 }
 
 export function defaultImageBlock(opts = {}) {
   return {
+    id: opts.id ? String(opts.id) : '0',
     type: 'image',
-    label: opts.label ?? '',
-    cols: clamp(opts.cols ?? 1, 1, IMG_GRID_MAX.cols),
-    rows: clamp(opts.rows ?? 1, 1, IMG_GRID_MAX.rows),
+    label: cleanLabel(opts.label, ''),
+    cols: clamp(opts.cols ?? 1, 1, IMG_GRID_MAX.cols, 1),
+    rows: clamp(opts.rows ?? 1, 1, IMG_GRID_MAX.rows, 1),
   };
 }
 
+function normalizeTableLabels(block, rows, cols) {
+  const srcLabels = Array.isArray(block.labels) ? block.labels : null;
+  const srcRowLabels = Array.isArray(block.rowLabels) ? block.rowLabels : null;
+  return Array.from({ length: rows }, (_r, r) => {
+    const row = Array.isArray(srcLabels?.[r]) ? srcLabels[r] : null;
+    return Array.from({ length: cols }, (_c, c) => {
+      if (row) return String(row[c] ?? '');
+      if (c === 0 && srcRowLabels) return String(srcRowLabels[r] ?? '');
+      return '';
+    });
+  });
+}
+
 export function normalizeTable(block) {
-  const cols = clamp(block.cols ?? 3, 1, MAX_TABLE_COLS);
-  const rows = clamp(block.rows ?? 4, 1, MAX_TABLE_ROWS);
+  const cols = clamp(block.cols ?? 3, 1, MAX_TABLE_COLS, 3);
+  const rows = clamp(block.rows ?? 4, 1, MAX_TABLE_ROWS, 4);
   const srcHeaders = Array.isArray(block.headers) ? block.headers : [];
-  const srcLabels = Array.isArray(block.rowLabels) ? block.rowLabels : [];
   return {
+    id: block.id ? String(block.id) : '0',
     type: 'table',
-    label: block.label ?? '',
+    label: cleanLabel(block.label, ''),
     cols,
     rows,
+    colIds: normalizeIds(block.colIds, cols),
+    rowIds: normalizeIds(block.rowIds, rows),
     largeRows: Boolean(block.largeRows),
     numbered: Boolean(block.numbered),
     headers: Array.from({ length: cols }, (_, c) => String(srcHeaders[c] ?? '')),
-    rowLabels: Array.from({ length: rows }, (_, r) => String(srcLabels[r] ?? '')),
+    labels: normalizeTableLabels(block, rows, cols),
   };
 }
 
@@ -69,15 +147,39 @@ export function defaultTableBlock(opts = {}) {
     largeRows: false,
     numbered: false,
     headers: [],
-    rowLabels: [],
+    labels: [],
     ...opts,
   });
 }
 
+export function normalizeBlock(raw, fallbackId) {
+  const id = raw?.id ? String(raw.id).replace(/[^a-zA-Z0-9-]/g, '') || fallbackId : fallbackId;
+  if (raw?.type === 'image') return defaultImageBlock({ ...raw, id });
+  if (raw?.type === 'table') return normalizeTable({ ...raw, id });
+  return defaultTextBlock({ ...raw, id });
+}
+
+export function normalizeSpec(raw = {}) {
+  const rawBlocks = Array.isArray(raw.blocks) && raw.blocks.length ? raw.blocks : [defaultTextBlock()];
+  const usedIds = [];
+  const seen = new Set();
+  const blocks = rawBlocks.map((rawBlock) => {
+    const clean = rawBlock?.id ? String(rawBlock.id).replace(/[^a-zA-Z0-9-]/g, '') : '';
+    const id = clean && !seen.has(clean) ? clean : nextSeqId(usedIds);
+    seen.add(id);
+    usedIds.push(id);
+    return normalizeBlock(rawBlock, id);
+  });
+  return {
+    exercise: String(raw.exercise || 'General / other'),
+    blocks,
+  };
+}
+
 export function presetBlocks(preset) {
-  if (preset === 'image') return [defaultImageBlock({ cols: 1, rows: 1 }), defaultTextBlock({ label: 'Notes', size: 'sm' })];
-  if (preset === 'table') return [defaultTableBlock({ cols: 3, rows: 4 }), defaultTextBlock({ label: 'Notes', size: 'sm' })];
-  return [defaultTextBlock()];
+  if (preset === 'image') return [defaultImageBlock({ id: '0', cols: 1, rows: 1 }), defaultTextBlock({ id: '1', label: NOTES_LABEL, size: 'sm' })];
+  if (preset === 'table') return [defaultTableBlock({ id: '0', cols: 3, rows: 4 }), defaultTextBlock({ id: '1', label: NOTES_LABEL, size: 'sm' })];
+  return [defaultTextBlock({ id: '0' })];
 }
 
 export function pageKind(blocks) {
@@ -121,43 +223,86 @@ export function maxTableCols(availW, numbered = false) {
   return Math.max(1, Math.min(MAX_TABLE_COLS, Math.floor(dataW / MIN_COL_W)));
 }
 
-function dataColWidths(table, dataW) {
-  const cols = table.cols;
-  const equal = dataW / cols;
-  if (cols <= 1) return [dataW];
-  const longest = table.rowLabels.reduce((max, s) => {
-    const t = s.trim();
-    if (!t) return max;
-    const parts = t.split('\n').map((p) => p.length);
+const CHAR_W = 5.2;
+
+function colNeed(table, c) {
+  const h = String(table.headers?.[c] ?? '').trim();
+  let best = h ? h.length * CHAR_W * 1.05 + 2 * CELL_INSET + 6 : 0;
+  for (let r = 0; r < table.rows; r++) {
+    const raw = String(table.labels?.[r]?.[c] ?? '').trim();
+    if (!raw) continue;
+    const parts = raw.split('\n').map((p) => p.length);
     const eff = table.largeRows ? Math.ceil(Math.max(...parts) / 1.8) : Math.max(...parts);
-    return Math.max(max, eff);
-  }, 0);
-  if (longest === 0) return Array.from({ length: cols }, () => equal);
-  const desired = longest * 5.2 + 16;
-  const maxFirst = Math.min(dataW * 0.42, dataW - (cols - 1) * MIN_COL_W);
-  const first = Math.max(equal, Math.min(desired, maxFirst));
-  const rest = (dataW - first) / (cols - 1);
-  return [first, ...Array.from({ length: cols - 1 }, () => rest)];
+    best = Math.max(best, eff * CHAR_W + 2 * CELL_INSET + 8);
+  }
+  return best;
+}
+
+function distributeColPass(widths, weights, locked, remaining, cap) {
+  const freeIdx = widths.map((_w, c) => c).filter((c) => !locked.has(c));
+  const wSum = freeIdx.reduce((sum, c) => sum + weights[c], 0);
+  if (!freeIdx.length || wSum <= 0) return { remaining, done: true };
+  let left = remaining;
+  let cappedAny = false;
+  for (const c of freeIdx) {
+    const share = remaining * (weights[c] / wSum);
+    if (widths[c] + share > cap) {
+      left -= cap - widths[c];
+      widths[c] = cap;
+      locked.add(c);
+      cappedAny = true;
+    }
+  }
+  if (cappedAny) return { remaining: left, done: false };
+  for (const c of freeIdx) widths[c] += remaining * (weights[c] / wSum);
+  return { remaining: 0, done: true };
+}
+
+// Proportional data column widths: equal when empty, widening columns that carry
+// longer headings or fixed labels while keeping every column >= MIN_COL_W.
+export function dataColWidths(table, dataW) {
+  const n = table.cols;
+  if (n <= 1) return [dataW];
+  const minW = Math.min(MIN_COL_W, dataW / n);
+  const equal = dataW / n;
+  const needs = Array.from({ length: n }, (_c, c) => colNeed(table, c));
+  if (needs.every((v) => v <= equal)) return new Array(n).fill(equal);
+
+  const weights = needs.map((v) => Math.max(equal * 0.65, Math.min(v, dataW * 0.5)));
+  const widths = new Array(n).fill(minW);
+  const cap = Math.max(minW, dataW * 0.55);
+  let remaining = dataW - n * minW;
+  const locked = new Set();
+  for (let pass = 0; pass < n && remaining > 1e-3; pass++) {
+    const step = distributeColPass(widths, weights, locked, remaining, cap);
+    remaining = step.remaining;
+    if (step.done) break;
+  }
+  if (remaining > 1e-3) {
+    for (let c = 0; c < n; c++) widths[c] += remaining / n;
+  }
+  return widths;
 }
 
 export function tableColWidths(table, availW) {
   if (!table.numbered) return dataColWidths(table, availW);
-  return [NUM_COL_W, ...dataColWidths(table, availW - NUM_COL_W)];
+  const dataW = Math.max(MIN_COL_W, availW - NUM_COL_W);
+  return [NUM_COL_W, ...dataColWidths(table, dataW)];
 }
 
 function blockMetrics(block) {
-  const labelH = block.label?.trim() ? LABEL_H : 0;
+  const labelH = cleanLabel(block.label) ? LABEL_H : 0;
   if (block.type === 'table') {
-    const table = normalizeTable(block);
-    const rowH = table.largeRows ? LARGE_ROW_H : ROW_H;
-    const h = labelH + HEADER_H + table.rows * rowH;
-    return { fixed: h, minH: h, weight: 0, labelH, rowH, table };
+    const t = normalizeTable(block);
+    const rowH = t.largeRows ? LARGE_ROW_H : ROW_H;
+    const fixed = labelH + HEADER_H + t.rows * rowH;
+    return { fixed, minH: fixed, weight: 0, labelH, rowH, table: t };
   }
   if (block.type === 'image') {
-    const cols = clamp(block.cols ?? 1, 1, IMG_GRID_MAX.cols);
-    const rows = clamp(block.rows ?? 1, 1, IMG_GRID_MAX.rows);
+    const rows = clamp(block.rows ?? 1, 1, IMG_GRID_MAX.rows, 1);
+    const cols = clamp(block.cols ?? 1, 1, IMG_GRID_MAX.cols, 1);
     const minH = labelH + rows * MIN_IMG_ROW_H + (rows - 1) * IMG_GAP;
-    return { fixed: 0, minH, weight: rows * 3.5, labelH, cols, rows };
+    return { fixed: 0, minH, weight: rows * 1.4, labelH, rows, cols };
   }
   const size = TEXT_WEIGHTS[block.size] ? block.size : 'md';
   return { fixed: 0, minH: labelH + MIN_TEXT_H, weight: TEXT_WEIGHTS[size], labelH, size };
@@ -167,12 +312,13 @@ function buildTextItem(index, block, m, top, height, availW, singleText) {
   const boxTop = top - m.labelH;
   const boxBottom = top - height;
   const boxH = boxTop - boxBottom;
-  const label = block.label?.trim() || '';
+  const label = cleanLabel(block.label);
   return {
     index,
+    id: block.id,
     type: 'text',
     label,
-    labelY: m.labelH ? top - 9 : null,
+    labelY: m.labelH ? top - 10 : null,
     rect: [MARGIN, boxBottom, MARGIN + availW, boxTop],
     size: m.size,
     fontSize: singleText || boxH >= 140 ? 10 : 9,
@@ -194,13 +340,24 @@ function buildImageItem(index, block, m, top, height, availW) {
   }
   return {
     index,
+    id: block.id,
     type: 'image',
-    label: block.label?.trim() || '',
-    labelY: m.labelH ? top - 9 : null,
+    label: cleanLabel(block.label),
+    labelY: m.labelH ? top - 10 : null,
     rect: [MARGIN, boxBottom, MARGIN + availW, boxTop],
     cols: m.cols,
     rows: m.rows,
     cells,
+  };
+}
+
+function cellInnerBox(rect) {
+  const [x1, y1, x2, y2] = rect;
+  return {
+    x: x1 + CELL_INSET,
+    y: y1 + CELL_INSET,
+    w: Math.max(4, x2 - x1 - 2 * CELL_INSET),
+    h: Math.max(4, y2 - y1 - 2 * CELL_INSET),
   };
 }
 
@@ -213,28 +370,60 @@ function buildTableItem(index, block, m, top, height, availW) {
   for (const w of colWidths) xs.push(xs.at(-1) + w);
   const off = t.numbered ? 1 : 0;
   const headerCells = [];
-  if (t.numbered) headerCells.push({ c: -1, isNumber: true, rect: [xs[0], boxTop - HEADER_H, xs[1], boxTop], text: '#' });
+  if (t.numbered) {
+    const rect = [xs[0], boxTop - HEADER_H, xs[1], boxTop];
+    headerCells.push({ c: -1, colId: null, isNumber: true, isHeader: true, isLabel: true, rect, box: cellInnerBox(rect), text: '#' });
+  }
   for (let c = 0; c < t.cols; c++) {
-    headerCells.push({ c, isNumber: false, rect: [xs[c + off], boxTop - HEADER_H, xs[c + off + 1], boxTop], text: t.headers[c] });
+    const rect = [xs[c + off], boxTop - HEADER_H, xs[c + off + 1], boxTop];
+    const text = t.headers[c];
+    headerCells.push({
+      c,
+      colId: t.colIds[c],
+      isNumber: false,
+      isHeader: true,
+      isLabel: text.trim().length > 0,
+      rect,
+      box: cellInnerBox(rect),
+      text,
+    });
   }
   const bodyCells = [];
   for (let r = 0; r < t.rows; r++) {
     const y2 = boxTop - HEADER_H - r * m.rowH;
     const y1 = y2 - m.rowH;
-    if (t.numbered) bodyCells.push({ r, c: -1, isNumber: true, rect: [xs[0], y1, xs[1], y2], text: String(r + 1), isLabel: true });
+    if (t.numbered) {
+      const rect = [xs[0], y1, xs[1], y2];
+      bodyCells.push({ r, c: -1, rowId: null, colId: null, isNumber: true, isHeader: false, isLabel: true, rect, box: cellInnerBox(rect), text: String(r + 1) });
+    }
     for (let c = 0; c < t.cols; c++) {
-      const text = c === 0 ? t.rowLabels[r] : '';
-      bodyCells.push({ r, c, isNumber: false, rect: [xs[c + off], y1, xs[c + off + 1], y2], text, isLabel: c === 0 && text.trim().length > 0 });
+      const rect = [xs[c + off], y1, xs[c + off + 1], y2];
+      const text = t.labels[r][c];
+      bodyCells.push({
+        r,
+        c,
+        rowId: t.rowIds[r],
+        colId: t.colIds[c],
+        isNumber: false,
+        isHeader: false,
+        isLabel: text.trim().length > 0,
+        rect,
+        box: cellInnerBox(rect),
+        text,
+      });
     }
   }
   return {
     index,
+    id: block.id,
     type: 'table',
-    label: block.label?.trim() || '',
-    labelY: m.labelH ? top - 9 : null,
+    label: cleanLabel(block.label),
+    labelY: m.labelH ? top - 10 : null,
     rect: [MARGIN, boxBottom, MARGIN + availW, boxTop],
     cols: t.cols,
     rows: t.rows,
+    colIds: t.colIds,
+    rowIds: t.rowIds,
     largeRows: t.largeRows,
     numbered: t.numbered,
     colWidths,
@@ -245,13 +434,13 @@ function buildTableItem(index, block, m, top, height, availW) {
   };
 }
 
-export function layoutPage(spec, pageSize, headingLines) {
-  const W = pageSize?.width || 595.28;
-  const H = pageSize?.height || 841.89;
+export function layoutPage(rawSpec, size, headingLines) {
+  const { width: W, height: H } = pageSize(size?.width, size?.height);
   const availW = W - 2 * MARGIN;
-  const blocks = Array.isArray(spec?.blocks) ? spec.blocks : [];
+  const spec = Array.isArray(rawSpec?.blocks) && rawSpec.blocks.length ? normalizeSpec(rawSpec) : { exercise: String(rawSpec?.exercise || 'General / other'), blocks: [] };
+  const blocks = spec.blocks;
   const kind = pageKind(blocks);
-  const title = pageTitle(blocks, spec?.exercise);
+  const title = pageTitle(blocks, spec.exercise);
   const lines = headingLines ?? estimateHeadingLines(title, availW);
   const subY = H - MARGIN - 12 - lines * 15 - 2;
   const contentTop = subY - 12;

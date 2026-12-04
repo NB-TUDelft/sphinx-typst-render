@@ -39,14 +39,21 @@ The package is `src/sphinx_typst_render/`, built with `uv_build`.
 - `fonts/`: Maple Mono, bundled.
 
 `editor/src/` holds the editor's modules: `main.js` starts it, `viewer.js`
-assembles pdf.js's viewer components, and the rest add the editing
-(`README.md`, "Developing the editor").
+assembles pdf.js's viewer components, `layout.js` computes pure flexible-block
+geometry (in PDF points, at the document's page size) for added pages,
+`page_format.js` handles the versioned `LogbookPageLayout` (`v: 3`) codec and
+legacy readers (`v: 0`–`v: 2`), `addpage.js` runs the flexible Add/Edit page
+composer with vertical block cards, live image-grid hover preview and centred
+table check step, `pages.js` handles adding, atomic in-place editing (with 30 s
+Undo) and deleting added pages, and the rest add the editing, font fallback
+chains (`text.js`, using bundled Noto Sans Regular/Bold in `_editor/fonts/`),
+autosave and live updates (`README.md`, "Developing the editor").
 
 Tests: `tests/` runs under pytest, with real Sphinx builds in process;
 `tests/test_kb.py` checks this knowledge base's index. `tools/editor_test.py`
 drives the built editor in headless Chromium through Playwright. Workflows:
 `.github/workflows/publish.yml` releases through
-`NB-TUDelft/actions/python-publish` and runs as a dry run on every pull
+`PlohnenSoftware/PyPI-Anaconda-Publish@v2` and runs as a dry run on every pull
 request; `editor-test.yml` runs the browser test on pull requests that touch
 the editor.
 
@@ -58,8 +65,9 @@ decides whether the upgrade can merge. Security fixes come through Dependabot
 security updates, which are switched on in the repository's settings, not in
 that file. A pdf.js upgrade is worth reading beyond a green test where the
 editor reaches past pdf.js's public interface: `_layerProperties` (in
-`viewer.js`, `document.js` and `export.js`), and the two pdf.js 6 workarounds
-in `slots.js` and `document.js`.
+`viewer.js` and `document.js`), the `slots.js` and `document.js`
+pdf.js 6 workarounds (`getFieldObjects()`, `dropPageField()`), and the SFNT
+`cmap` probe (`sfntHasGlyph()`) in `hints.js`.
 
 The package declares no console script: it is a Sphinx extension, used
 through `conf.py`. Until 1.1.2 it declared one, left from the project

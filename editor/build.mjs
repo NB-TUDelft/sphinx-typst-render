@@ -11,7 +11,8 @@
 //   pdfjs/               pdf.js's stylesheet and its images, and the files a
 //                        PDF may need while loading: cmaps, standard fonts, an
 //                        ICC profile and wasm decoders
-//   fonts/               Inter, the interface font
+//   fonts/               Inter (interface font) and Noto Sans fallback fonts
+//                        for PDF export and added pages
 //   THIRD_PARTY_LICENSES.txt
 //
 // Run with `pnpm run build`. The folder is generated: it is deleted and
@@ -23,6 +24,7 @@
 import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import fontkit from '@pdf-lib/fontkit';
 import { build, transform } from 'esbuild';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -38,9 +40,21 @@ const version = pyproject.match(/^version\s*=\s*"([^"]+)"/m)[1];
 await rm(out, { recursive: true, force: true });
 await mkdir(out, { recursive: true });
 
+// The characters the Noto Sans fallback has (Regular and Bold alike), as
+// [first, last] ranges, so the editor fetches it only for text it can draw.
+const notoFont = (dir, file) => readFile(path.join(nodeModule('@expo-google-fonts/noto-sans'), dir, file));
+const notoSets = (await Promise.all([notoFont('400Regular', 'NotoSans_400Regular.ttf'), notoFont('700Bold', 'NotoSans_700Bold.ttf')])).map((buf) => new Set(fontkit.create(buf).characterSet));
+const notoRanges = [];
+for (const codePoint of [...notoSets[0]].filter((c) => notoSets[1].has(c)).sort((x, y) => x - y)) {
+  const last = notoRanges.at(-1);
+  if (last?.[1] === codePoint - 1) last[1] = codePoint;
+  else notoRanges.push([codePoint, codePoint]);
+}
+
 // Our code and everything it imports, as ES modules, so the export-only
 // fontkit can be a chunk that loads on first use.
 const { metafile } = await build({
+  define: { __NOTO_RANGES__: JSON.stringify(notoRanges) },
   absWorkingDir: here,
   entryPoints: { editor: path.join(here, 'src', 'main.js') },
   outdir: out,
@@ -74,9 +88,13 @@ await cp(path.join(pdfjs, 'wasm'), path.join(out, 'pdfjs', 'wasm'), {
   filter: (src) => !path.basename(src).toLowerCase().includes('quickjs'),
 });
 
-// The interface font.
+// The interface font and fallback fonts for PDF export and added pages.
 await mkdir(path.join(out, 'fonts'));
-await cp(path.join(nodeModule('@fontsource-variable/inter'), 'files', 'inter-latin-wght-normal.woff2'), path.join(out, 'fonts', 'inter-latin-wght.woff2'));
+await Promise.all([
+  cp(path.join(nodeModule('@fontsource-variable/inter'), 'files', 'inter-latin-wght-normal.woff2'), path.join(out, 'fonts', 'inter-latin-wght.woff2')),
+  cp(path.join(nodeModule('@expo-google-fonts/noto-sans'), '400Regular', 'NotoSans_400Regular.ttf'), path.join(out, 'fonts', 'NotoSans-Regular.ttf')),
+  cp(path.join(nodeModule('@expo-google-fonts/noto-sans'), '700Bold', 'NotoSans_700Bold.ttf'), path.join(out, 'fonts', 'NotoSans-Bold.ttf')),
+]);
 
 // The page.
 const page = await readFile(path.join(here, 'src', 'viewer.html'), 'utf8');
@@ -85,20 +103,34 @@ await writeFile(path.join(out, 'viewer.html'), page.replaceAll('__VERSION__', ve
 await writeFile(path.join(out, 'version.json'), `${JSON.stringify({ version })}\n`);
 
 // Licences of every package that went into the bundle, from esbuild's list of
-// inputs (which also finds nested copies), plus pdf.js and Inter, whose files
+// inputs (which also finds nested copies), plus pdf.js and fonts, whose files
 // are copied rather than bundled.
 const packages = new Map([
   ['pdfjs-dist', pdfjs],
   ['@fontsource-variable/inter', nodeModule('@fontsource-variable/inter')],
+  ['@expo-google-fonts/noto-sans', nodeModule('@expo-google-fonts/noto-sans')],
 ]);
 for (const input of Object.keys(metafile.inputs)) {
   const m = /^(.*node_modules\/((?:@[^/]+\/)?[^/]+))\//.exec(input);
   if (m) packages.set(m[2], path.resolve(here, m[1]));
 }
+async function licenceFiles(dir) {
+  const top = (await readdir(dir)).filter((f) => /^(licen[cs]e|copying)/i.test(f)).sort();
+  const files = await Promise.all(
+    top.map(async (f) => {
+      const p = path.join(dir, f);
+      if (!(await stat(p)).isDirectory()) return p;
+      const inner = (await readdir(p)).filter((sub) => /\.(txt|md)$/i.test(sub)).sort();
+      return inner.map((sub) => path.join(p, sub));
+    }),
+  );
+  return files.flat();
+}
 async function licenceSection([name, dir]) {
   const meta = JSON.parse(await readFile(path.join(dir, 'package.json'), 'utf8'));
-  const file = (await readdir(dir)).find((f) => /^(licen[cs]e|copying)/i.test(f));
-  const text = file ? (await readFile(path.join(dir, file), 'utf8')).trim() : '(the package has no licence file)';
+  const files = await licenceFiles(dir);
+  const texts = await Promise.all(files.map(async (f) => (await readFile(f, 'utf8')).trim()));
+  const text = texts.length ? texts.join('\n\n') : '(the package has no licence file)';
   const rule = '='.repeat(78);
   return `${rule}\n${name} ${meta.version}\nLicense: ${meta.license}\n${rule}\n\n${text}\n`;
 }

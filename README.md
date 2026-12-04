@@ -143,15 +143,18 @@ A single block can choose its own with `:open: pdf, editor`. Without
 
 The `editor` entry opens the PDF in a page built on [pdf.js](https://mozilla.github.io/pdf.js/)
 that ships inside this package. It is copied to `_static/typst-editor/` (about
-6 MB) only when some page offers it. Students type into the form fields, draw,
-insert pictures, add pages at the end with any mix of text boxes, image grids
-and data tables, print, and export a PDF to hand in. Added pages are drawn by
-the editor in its own fixed style rather than by Typst, so later changes to the
-book's stylesheet do not alter pages already added or change how new ones look.
-Their work saves itself in the browser as they go, and comes back by
-itself when they open the editor again. The menu also downloads an editable
-copy, for moving to another computer, and leads back to the page that opened the
-editor.
+7.5 MB, including bundled Noto Sans Regular/Bold fallback fonts loaded only when
+typed or label text needs them) only when some page offers it. Students type
+into the form fields, draw, insert pictures, add pages at the end mixing text,
+image and table blocks freely, or edit added pages in place (with a 30 s Undo
+bar), print, and export a PDF to hand in. Their work saves itself in
+the browser as they go, and comes back by itself when they open the editor again.
+The menu also downloads an editable copy, for moving to another computer, and
+leads back to the page that opened the editor.
+
+Added pages are drawn by the editor itself in fixed styles rather than by Sphinx
+and Typst, so changes to a book's own templates or styles neither alter pages
+already added nor change how new added pages look.
 
 An open editor picks up a new release of this package once the book is rebuilt
 with it. It checks the site about every three minutes and when its tab is shown
@@ -404,8 +407,9 @@ architecture, the work order, and a record of finished work. Releases follow
 GNU Affero General Public License v3.0 or later, see [LICENSE](LICENSE).
 
 The editor bundle includes pdf.js (Apache 2.0), pdf-lib and fontkit (MIT),
-pako (MIT and Zlib), tslib (0BSD) and the Inter font (OFL 1.1). Their licences
-are in `_editor/THIRD_PARTY_LICENSES.txt` and beside pdf.js's data files.
+pako (MIT and Zlib), tslib (0BSD), and the Inter and Noto Sans fonts (OFL 1.1;
+`@expo-google-fonts/noto-sans` wrapper MIT). Their licences are in
+`_editor/THIRD_PARTY_LICENSES.txt` and beside pdf.js's data files.
 
 The package also bundles the Maple Mono variable font (OFL 1.1, licence beside
 the font files in `fonts/`), offered to every Typst render next to the system

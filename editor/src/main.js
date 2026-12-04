@@ -9,7 +9,7 @@
  *     PDF with invisible [[<labelPrefix>:...]] labels around every answer;
  *     the export parks its editable layer inside itself, so opening it here
  *     again puts the fields back and the student can keep working on it
- *   - appending text pages (one big field) and image pages at the end, and
+ *   - adding and editing Image, Text, and Table pages at the end, and
  *     deleting pages that were added (the document's own pages are locked)
  *   - autosave in the browser (IndexedDB), with an offer to restore
  *
@@ -23,19 +23,19 @@ import { autosaveNow, offerRestore } from './autosave.js';
 import { config } from './config.js';
 import { analyse, unparked } from './document.js';
 import { exportPdf, flattenedBytes } from './export.js';
-import { attachHints, keepFocusThroughZoom, MAX_ZOOM, onZoom } from './hints.js';
+import { attachHints, clearLiveUpdates, keepFocusThroughZoom, MAX_ZOOM, onZoom } from './hints.js';
 import { setTestFileHook } from './images.js';
-import { layoutPage } from './layout.js';
-import { deleteCurrentPage, insertPage } from './pages.js';
-import { checkForUpdate, isUpdateReload, returnToPlace, trackPlace, watchForUpdates } from './reload.js';
+import { addPage, deleteCurrentPage } from './pages.js';
+import { checkForUpdate, isUpdateReload, reconcileUpdate, returnToPlace, trackPlace, watchForUpdates } from './reload.js';
 import { fillSidebar, markCurrent } from './sidebar.js';
 import { decoratePage } from './slots.js';
 import { AUTOSAVE_MS, app, state } from './state.js';
 import { setSaveBadge } from './status.js';
-import { buildBar, syncMode, syncPage, syncTitle, syncZoom, updateDeleteButton } from './toolbar.js';
+import { buildBar, syncMode, syncPage, syncTitle, syncZoom, updatePageButtons } from './toolbar.js';
 import { toast } from './util.js';
 
 setInterval(autosaveNow, AUTOSAVE_MS);
+state.onIdle = reconcileUpdate;
 trackPlace();
 watchForUpdates();
 
@@ -54,9 +54,11 @@ if (channel)
 
 async function onDocumentLoaded() {
   const a = app();
+  clearLiveUpdates();
   const fresh = !state.reopening; // a file the student opened, not our own rewrite
   if (fresh) {
     // New document: per-document bookkeeping starts over.
+    state.onTransformStart?.();
     state.doc = null;
     state.filename = a.filename || 'document.pdf';
     state.opCount = 0;
@@ -81,7 +83,7 @@ async function onDocumentLoaded() {
   state.doc = doc;
   buildBar();
   syncTitle();
-  updateDeleteButton();
+  updatePageButtons();
   for (let i = 1; i <= a.pagesCount; i++) decoratePage(i);
   fillSidebar();
   state.reopening = false;
@@ -95,6 +97,7 @@ async function onDocumentLoaded() {
     await offerRestore({ quiet: isUpdateReload() });
     if (a.pdfDocument === state.doc) returnToPlace();
   }
+  reconcileUpdate();
 }
 
 // Ctrl+S downloads nothing: the work saves itself in this browser, Export PDF
@@ -125,7 +128,10 @@ bus.on('pagesloaded', () => {
   syncPage();
   syncZoom();
 });
-bus.on('annotationeditormodechanged', ({ mode }) => syncMode(mode));
+bus.on('annotationeditormodechanged', ({ mode }) => {
+  syncMode(mode);
+  reconcileUpdate();
+});
 bus.on('documentloaded', () =>
   onDocumentLoaded().catch((err) => {
     console.error('[typst-editor]', err);
@@ -136,10 +142,10 @@ bus.on('documentloaded', () =>
 bus.on('pagerendered', ({ pageNumber }) => decoratePage(pageNumber));
 bus.on('annotationlayerrendered', ({ pageNumber }) => attachHints(pageNumber));
 bus.on('pagechanging', () => {
-  updateDeleteButton();
+  updatePageButtons();
   markCurrent();
 });
-bus.on('documenterror', ({ error }) => toast('Could not open that file: ' + error.message, 8000));
+bus.on('documenterror', ({ error }) => toast(`Could not open that file: ${error.message}`, 8000));
 
 // Read-only state and a file hook for automated tests.
 globalThis.typstRenderEditor = {
@@ -170,8 +176,7 @@ globalThis.typstRenderEditor = {
     });
     return { bytes: b, asked };
   },
-  insertPage,
-  layoutPage,
+  addPage,
   deleteCurrentPage,
   slotInsert: (name) => document.querySelector(`.lb-slot[data-slot="${name}"] [data-act="slot-insert"]`)?.click(),
 };

@@ -17,10 +17,9 @@ always_read: true
 - Format what you touch before committing: Python with `uv run ruff format`
   (settings in `pyproject.toml`), JavaScript with
   `pnpm exec biome check --write --linter-enabled=false <files>` in `editor/`
-  (the settings in `editor/biome.json`: layout, and imports sorted). Until the
-  work order's `biome.json` item lands, `coverage.mjs` and the download menu's
-  `static/typst-render.js` are outside Biome's file list; format them through
-  standard input, `pnpm exec biome format --stdin-file-path=build.mjs`.
+  (the settings in `editor/biome.json`: layout, and imports sorted). The
+  download menu's `static/typst-render.js` is outside Biome's file list; format
+  it through standard input, `pnpm exec biome format --stdin-file-path=build.mjs`.
   The two whole-tree formatting commits are in `.git-blame-ignore-revs`.
 - Run the gate on the finished working tree, before committing, in this order:
   1. `uv run ruff format --check .`, then

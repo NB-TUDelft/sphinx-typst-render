@@ -4,53 +4,29 @@
 import { GENERAL, state } from './state.js';
 import { $ } from './util.js';
 
-// Trap Tab focus inside `dlg` and wire Escape / backdrop-click cancellation.
-export function openOverlay(dlg, onClose) {
-  const prev = document.activeElement;
-  let closed = false;
-  const close = (v) => {
-    if (closed) return;
-    closed = true;
-    overlay.remove();
-    prev?.focus?.();
-    onClose(v);
-  };
-  const overlay = $(
-    'div',
-    {
-      class: 'lb-modal-backdrop',
-      onclick: (e) => {
-        if (e.target === overlay) close(null);
-      },
-    },
-    dlg,
-  );
-  overlay.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      e.stopPropagation();
-      close(null);
-    }
-    if (e.key === 'Tab') {
-      const f = [...dlg.querySelectorAll('button:not(:disabled), select:not(:disabled), input:not(:disabled), textarea:not(:disabled)')].filter((el) => el.offsetParent !== null);
-      if (!f.length) return;
-      const i = f.indexOf(document.activeElement);
-      if (e.shiftKey && i <= 0) {
-        e.preventDefault();
-        f.at(-1).focus();
-      } else if (!e.shiftKey && (i === -1 || i === f.length - 1)) {
-        e.preventDefault();
-        f[0].focus();
-      }
-    }
-  });
-  document.body.append(overlay);
-  return { overlay, close };
+export function trapFocus(dlg, e) {
+  if (e.key !== 'Tab') return;
+  const f = [...dlg.querySelectorAll('button:not(:disabled), select:not(:disabled), input:not(:disabled), textarea:not(:disabled)')].filter((el) => el.offsetParent !== null);
+  if (!f.length) return;
+  const i = f.indexOf(document.activeElement);
+  if (e.shiftKey && i <= 0) {
+    e.preventDefault();
+    f.at(-1).focus();
+  } else if (!e.shiftKey && (i === -1 || i === f.length - 1)) {
+    e.preventDefault();
+    f[0].focus();
+  }
 }
 
 export function modal(title, body, actions, label) {
   // actions: [{text, primary, danger, id, value}]; resolves with the chosen value (null on cancel)
   return new Promise((resolve) => {
-    let closeModal;
+    const prev = document.activeElement;
+    const close = (v) => {
+      overlay.remove();
+      prev?.focus?.();
+      resolve(v);
+    };
     const buttons = actions.map((x) =>
       $(
         'button',
@@ -58,21 +34,38 @@ export function modal(title, body, actions, label) {
           type: 'button',
           class: `lb-btn${x.primary ? ' lb-primary' : ''}${x.danger ? ' lb-danger' : ''}`,
           ...(x.id ? { id: x.id } : {}),
-          onclick: () => closeModal(typeof x.value === 'function' ? x.value() : x.value),
+          onclick: () => close(typeof x.value === 'function' ? x.value() : x.value),
         },
         x.text,
       ),
     );
     const dlg = $('div', { class: 'lb-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': label || title }, $('h2', {}, title), ...body, $('div', { class: 'lb-modal-actions' }, ...buttons));
-    closeModal = openOverlay(dlg, resolve).close;
-    (dlg.querySelector('select, input') || buttons.at(-1)).focus();
+    const overlay = $(
+      'div',
+      {
+        class: 'lb-modal-backdrop',
+        onclick: (e) => {
+          if (e.target === overlay) close(null);
+        },
+      },
+      dlg,
+    );
+    overlay.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        close(null);
+      }
+      trapFocus(dlg, e);
+    });
+    document.body.append(overlay);
+    (dlg.querySelector('select, input') || buttons[buttons.length - 1]).focus();
   });
 }
 
 // The exercise picker for added pages: sections, with their sub-parts indented.
-export function exerciseSelect(preselect, id) {
-  const seen = new Set();
-  const opts = [];
+export function exerciseSelect(preselect) {
+  const seen = new Set(),
+    opts = [];
   for (const e of [...state.exercises, { title: GENERAL, label: GENERAL, depth: 0 }]) {
     if (seen.has(e.title)) continue;
     seen.add(e.title);
@@ -80,7 +73,12 @@ export function exerciseSelect(preselect, id) {
     if (e.title === preselect) o.selected = true;
     opts.push(o);
   }
-  return $('select', { class: 'lb-select', 'aria-label': 'Exercise', ...(id ? { id } : {}) }, ...opts);
+  if (preselect && !seen.has(preselect)) {
+    const custom = $('option', { value: preselect }, preselect);
+    custom.selected = true;
+    opts.unshift(custom);
+  }
+  return $('select', { class: 'lb-select', 'aria-label': 'Exercise' }, ...opts);
 }
 
 export const askConfirm = (title, text, ok, danger = true) =>
