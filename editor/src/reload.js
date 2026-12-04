@@ -206,7 +206,10 @@ async function doReload(byItself) {
     if (newer && !deferred) scheduleAutoReload(BUSY_RETRY_MS);
     return false;
   }
-  if (state.otherTab || !(await saveNow())) return false;
+  if (state.otherTab || !(await saveNow())) {
+    if (byItself && !state.otherTab && newer && !deferred) scheduleAutoReload(BUSY_RETRY_MS);
+    return false;
+  }
   if (byItself && !canAutoReload()) {
     if (newer && !deferred) scheduleAutoReload(BUSY_RETRY_MS);
     return false;
@@ -228,7 +231,7 @@ async function saveNow() {
 }
 
 function showUpdateBar() {
-  if (document.getElementById('lbUpdate')) return;
+  if (document.getElementById('lbUpdate') || state.restorePending) return;
   // The restore bar comes back after the reload; one bar at a time.
   document.querySelectorAll('.lb-restore').forEach((b) => {
     b.remove();
@@ -283,7 +286,7 @@ const nextPollDelay = () => CHECK_MS + Math.round((Math.random() * 2 - 1) * JITT
 function schedulePoll() {
   clearTimeout(pollTimer);
   pollTimer = null;
-  if (newer && !deferred) return;
+  if (newer && !deferred && session.get(TRIED) !== newer) return;
   pollTimer = setTimeout(() => {
     checkForUpdate().catch((err) => console.warn('[typst-editor] update check', err));
     schedulePoll();

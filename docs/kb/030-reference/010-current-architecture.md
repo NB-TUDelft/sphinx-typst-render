@@ -50,7 +50,7 @@ Tests: `tests/` runs under pytest, with real Sphinx builds in process;
 `tests/test_kb.py` checks this knowledge base's index. `tools/editor_test.py`
 drives the built editor in headless Chromium through Playwright. Workflows:
 `.github/workflows/publish.yml` releases through
-`NB-TUDelft/actions/python-publish` and runs as a dry run on every pull
+`PlohnenSoftware/PyPI-Anaconda-Publish@v2` and runs as a dry run on every pull
 request; `editor-test.yml` runs the browser test on pull requests that touch
 the editor.
 

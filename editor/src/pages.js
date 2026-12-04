@@ -6,7 +6,7 @@ import { autosaveNow } from './autosave.js';
 import { config } from './config.js';
 import { askConfirm } from './dialogs.js';
 import { documentBytes, dropPageField, exerciseForPage, finishEditing, markAdded, reopen, stampImage, transform, whenIdle } from './document.js';
-import { A4, layoutPage, MARGIN, maxHeadingLines, normalizeChoice } from './layout.js';
+import { A4, layoutPage, MARGIN, maxHeadingLines, normalizeChoice, TEXT_MAX } from './layout.js';
 import { app, GENERAL, state } from './state.js';
 import { createFontResolver, drawRuns, fitSize, MIN_PT, PAD, wrapLines } from './text.js';
 import { $, toast } from './util.js';
@@ -76,7 +76,7 @@ function showEditUndoBar(pageNumber, beforeBytes) {
     closeBtn,
   );
   const onEdit = (e) => {
-    if (e.target?.closest?.('.annotationLayer')) dismissEditUndo();
+    if (e.target?.closest?.('.annotationLayer') && !e.target.dataset?.lbTruncating) dismissEditUndo();
   };
   const onEditorState = () => dismissEditUndo();
   const bus = app().eventBus;
@@ -173,7 +173,7 @@ function inspectPageData(pl, pageIndex, info) {
     initial = normalizeChoice({
       kind: 'text',
       exercise: info.exercise || GENERAL,
-      text: { count: Math.max(1, Math.min(3, legacyTextCount || 1)) },
+      text: { count: Math.max(1, Math.min(TEXT_MAX, legacyTextCount || 1)) },
     });
   }
 
@@ -322,15 +322,16 @@ function drawTableBlock(pl, page, block, pageId, chains, oldValues) {
       const clean = chain.sanitize(cell.text).replace(/\r\n?/g, '\n');
       const multi = !cell.isHeader && block.largeRows;
       const availW = cell.box.w - 2 * PAD;
-      const size = fitSize(chain, clean, multi, cell.box.w, cell.box.h, 9) || MIN_PT;
+      const size = fitSize(chain, clean, multi, cell.box.w, cell.box.h, 9, 0, multi ? 2 : 0) || MIN_PT;
       let lines;
       if (multi) {
         lines = wrapLines(clean, chain, size, availW).slice(0, 2);
       } else {
         let single = clean.replaceAll('\n', ' ');
         if (chain.widthOfTextAtSize(single, size) > availW) {
-          while (single.length > 1 && chain.widthOfTextAtSize(`${single}…`, size) > availW) single = single.slice(0, -1);
-          single = `${single.trimEnd()}…`;
+          let chars = [...single];
+          while (chars.length > 1 && chain.widthOfTextAtSize(`${chars.join('')}…`, size) > availW) chars.pop();
+          single = `${chars.join('').trimEnd()}…`;
         }
         lines = [single];
       }
@@ -372,7 +373,7 @@ async function renderPageContent(pl, page, rawChoice, pageId, { pageIndex, oldVa
     const maxHead = maxHeadingLines(cfg.table.tables, { width: W, height: H, margin: MARGIN });
     if (headingLines.length > maxHead) {
       headingLines = headingLines.slice(0, maxHead);
-      headingLines[maxHead - 1] = `${headingLines[maxHead - 1].slice(0, -1)}…`;
+      headingLines[maxHead - 1] = `${[...headingLines[maxHead - 1]].slice(0, -1).join('')}…`;
     }
   }
   const layout = layoutPage(cfg, { width: W, height: H, headingLines: headingLines.length });
@@ -430,39 +431,53 @@ export async function insertPage(choice) {
   }, at + 1);
 }
 
+let modalBusy = false;
+
 export async function addPage() {
-  const a = app();
-  const preselect = exerciseForPage(a.pdfViewer.currentPageNumber - 1);
-  const choice = await askAddPage({ preselect });
+  if (state.busy || modalBusy || document.querySelector('.lb-modal')) return;
+  modalBusy = true;
+  let choice = null;
+  try {
+    const a = app();
+    const preselect = exerciseForPage(a.pdfViewer.currentPageNumber - 1);
+    choice = await askAddPage({ preselect });
+  } finally {
+    modalBusy = false;
+  }
   if (!choice) return;
   await insertPage(choice);
 }
 
 export async function editCurrentPage() {
-  if (state.busy) return;
+  if (state.busy || modalBusy || document.querySelector('.lb-modal')) return;
   const a = app();
   const n = a.pdfViewer.currentPageNumber;
   const pageIndex = n - 1;
   const info = state.pageInfo[pageIndex];
   if (!info?.added) return;
 
-  finishEditing(true);
-
-  const beforeBytes = await documentBytes(a.pdfDocument);
-  let initial;
-  let oldValues;
-  let filledSlots;
-  {
-    const probePl = await PDFDocument.load(beforeBytes, { updateMetadata: false });
-    ({ initial, oldValues, filledSlots } = inspectPageData(probePl, pageIndex, info));
+  modalBusy = true;
+  let beforeBytes;
+  let newChoice = null;
+  try {
+    finishEditing(true);
+    beforeBytes = await documentBytes(a.pdfDocument);
+    let initial;
+    let oldValues;
+    let filledSlots;
+    {
+      const probePl = await PDFDocument.load(beforeBytes, { updateMetadata: false });
+      ({ initial, oldValues, filledSlots } = inspectPageData(probePl, pageIndex, info));
+    }
+    newChoice = await askAddPage({
+      preselect: initial.exercise,
+      initial,
+      pageNumber: n,
+      checkLoss: (candidate) => lossMessage(oldValues, filledSlots, candidate),
+    });
+  } finally {
+    modalBusy = false;
   }
-
-  const newChoice = await askAddPage({
-    preselect: initial.exercise,
-    initial,
-    pageNumber: n,
-    checkLoss: (candidate) => lossMessage(oldValues, filledSlots, candidate),
-  });
   if (!newChoice) return;
 
   const ok = await transform(async (pl) => {
@@ -487,10 +502,18 @@ export async function editCurrentPage() {
 }
 
 export async function deleteCurrentPage() {
+  if (state.busy || modalBusy || document.querySelector('.lb-modal')) return;
   const n = app().pdfViewer.currentPageNumber;
   const info = state.pageInfo[n - 1];
   if (!info?.added) return;
-  if (!(await askConfirm(`Delete page ${n}?`, 'This page and everything on it will be removed.', 'Delete page'))) return;
+  modalBusy = true;
+  let confirmed = false;
+  try {
+    confirmed = await askConfirm(`Delete page ${n}?`, 'This page and everything on it will be removed.', 'Delete page');
+  } finally {
+    modalBusy = false;
+  }
+  if (!confirmed) return;
   await transform(
     async (pl) => {
       // drop metadata of an image page's notes field and any slots on this page

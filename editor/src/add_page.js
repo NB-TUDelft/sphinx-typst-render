@@ -23,6 +23,7 @@ import {
   normalizeChoice,
   TABLE_CMAX,
   TABLE_CMIN,
+  TABLE_TMAX,
   TEXT_MAX,
 } from './layout.js';
 import { fitSize } from './text.js';
@@ -30,6 +31,22 @@ import { $, svgIcon } from './util.js';
 
 const CELL_TIP = 'Typed text becomes a fixed label on the page (leave blank for a fill-in box).';
 const CELL_FULL_TIP = 'Cell is full. Shorten the text or make room.';
+
+const boldMeasurer = (font) => ({
+  widthOfTextAtSize: (s, size) => font.widthOfTextAtSize(s, size, true),
+});
+
+function cellFits(t, widths, font, isHeader, r, c) {
+  const boxW = widths[c] - 2 * CELL_INSET;
+  if (isHeader) {
+    const hText = String(t.headers[c] ?? '').replace(/\r\n?/g, '\n');
+    return !hText.trim() || fitSize(boldMeasurer(font), hText.replaceAll('\n', ' '), false, boxW, HEADER_ROW_H - 2 * CELL_INSET, 9) !== null;
+  }
+  const lText = String(t.labels[r]?.[c] ?? '').replace(/\r\n?/g, '\n');
+  if (!lText.trim()) return true;
+  const bodyH = (t.largeRows ? LARGE_ROW_H : BODY_ROW_H) - 2 * CELL_INSET;
+  return fitSize(font, t.largeRows ? lText : lText.replaceAll('\n', ' '), t.largeRows, boxW, bodyH, 9, 0, t.largeRows ? 2 : 0) !== null;
+}
 
 const STROKE = 'fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"';
 const TAB_ICONS = {
@@ -63,24 +80,31 @@ const headingOpts = (ctx) => {
   return { headingLines: Math.min(raw, cap) };
 };
 
-function tableLabelsFit(t, widths, font) {
+function tableLabelsFit(t, widths, font, skip = null) {
   if (!font) return true;
-  const headerH = HEADER_ROW_H - 2 * CELL_INSET;
-  const bodyH = (t.largeRows ? LARGE_ROW_H : BODY_ROW_H) - 2 * CELL_INSET;
   for (let c = 0; c < t.cols; c++) {
-    const boxW = widths[c] - 2 * CELL_INSET;
-    const hText = String(t.headers[c] ?? '').replace(/\r\n?/g, '\n');
-    if (hText.trim() && fitSize(font, hText.replaceAll('\n', ' '), false, boxW, headerH, 9) === null) return false;
+    if (!skip?.has(`h:${c}`) && !cellFits(t, widths, font, true, 0, c)) return false;
     for (let r = 0; r < t.rows; r++) {
-      const lText = String(t.labels[r]?.[c] ?? '').replace(/\r\n?/g, '\n');
-      if (!lText.trim()) continue;
-      if (fitSize(font, t.largeRows ? lText : lText.replaceAll('\n', ' '), t.largeRows, boxW, bodyH, 9) === null) return false;
+      if (!skip?.has(`${r}:${c}`) && !cellFits(t, widths, font, false, r, c)) return false;
     }
   }
   return true;
 }
 
-function fitLabelPrefix(t, assign, text, font) {
+function snapshotOverflowing(t, font, selfIsHeader, selfR, selfC) {
+  const skip = new Set();
+  if (!font) return skip;
+  const widths = computeColumnWidths(t, A4.width - 2 * MARGIN);
+  for (let c = 0; c < t.cols; c++) {
+    if (!(selfIsHeader && c === selfC) && !cellFits(t, widths, font, true, 0, c)) skip.add(`h:${c}`);
+    for (let r = 0; r < t.rows; r++) {
+      if (!(!selfIsHeader && r === selfR && c === selfC) && !cellFits(t, widths, font, false, r, c)) skip.add(`${r}:${c}`);
+    }
+  }
+  return skip;
+}
+
+function fitLabelPrefix(t, assign, text, font, skip) {
   const chars = [...text];
   let lo = 0;
   let hi = chars.length;
@@ -89,7 +113,7 @@ function fitLabelPrefix(t, assign, text, font) {
     const mid = (lo + hi) >> 1;
     const candidate = chars.slice(0, mid).join('');
     assign(candidate);
-    if (tableLabelsFit(t, computeColumnWidths(t, A4.width - 2 * MARGIN), font)) {
+    if (tableLabelsFit(t, computeColumnWidths(t, A4.width - 2 * MARGIN), font, skip)) {
       best = candidate;
       lo = mid + 1;
     } else {
@@ -178,7 +202,7 @@ function buildTableControls(ctx) {
   const tbl = ctx.s.table;
   const tables = tbl.tables;
   const t = tables[tbl.cur];
-  const tt = $('div', { class: `lb-ap-tt${tables.length >= 3 ? ' lb-full' : ''}` });
+  const tt = $('div', { class: `lb-ap-tt${tables.length >= TABLE_TMAX ? ' lb-full' : ''}` });
   tables.forEach((_, i) => {
     const nm = $(
       'button',
@@ -188,7 +212,7 @@ function buildTableControls(ctx) {
         id: `lbTableTab_${i}`,
         onclick: () => {
           tbl.cur = i;
-          ctx.render();
+          ctx.render(`#lbTableTab_${i}`);
         },
       },
       `Table ${i + 1}`,
@@ -199,14 +223,14 @@ function buildTableControls(ctx) {
             'button',
             {
               type: 'button',
-              class: 'lb-ap-tx',
+              class: 'lb-ap-tdel',
               id: `lbTableDel_${i}`,
               title: `Remove table ${i + 1}`,
               'aria-label': `Remove table ${i + 1}`,
               onclick: () => {
                 tables.splice(i, 1);
                 if (tbl.cur > i || tbl.cur >= tables.length) tbl.cur = Math.max(0, tbl.cur - 1);
-                ctx.render();
+                ctx.render(`#lbTableTab_${tbl.cur}`);
               },
             },
             '×',
@@ -215,7 +239,7 @@ function buildTableControls(ctx) {
     tt.append($('div', { class: `lb-ap-tab${i === tbl.cur ? ' lb-on' : ''}` }, nm, del));
   });
   const opts = headingOpts(ctx);
-  if (tables.length < 3) {
+  if (tables.length < TABLE_TMAX) {
     const canAdd = canAddTable(tables, opts);
     const addBtn = $(
       'button',
@@ -231,7 +255,7 @@ function buildTableControls(ctx) {
           const room = maxRowsForTable([...tables, defaultTable(1, 3, tid)], tables.length, headingOpts(ctx));
           tables.push(defaultTable(Math.min(4, Math.max(1, room)), 3, tid));
           tbl.cur = tables.length - 1;
-          ctx.render();
+          ctx.render(`#lbTableTab_${tbl.cur}`);
         },
       },
       '+',
@@ -283,6 +307,19 @@ function renderCellTip(ctx, cellEl, msg = CELL_TIP) {
   ctx.pgEl.append(tip);
 }
 
+function placeSelection(pgEl, pos, ti) {
+  pgEl.querySelectorAll('.lb-ap-sel, .lb-ap-tag').forEach((el) => {
+    el.remove();
+  });
+  if (!pos) return;
+  const sel = $('div', { class: 'lb-ap-sel' });
+  Object.assign(sel.style, { left: pos.left, top: pos.top, width: pos.width, height: pos.height });
+  const tag = $('div', { class: 'lb-ap-tag' }, `Table ${ti + 1}`);
+  tag.style.top = pos.top;
+  tag.style.right = pos.right;
+  pgEl.append(sel, tag);
+}
+
 function selectPreviewTable(ctx, ti) {
   if (ctx.s.table.cur === ti) return;
   ctx.s.table.cur = ti;
@@ -290,21 +327,7 @@ function selectPreviewTable(ctx, ti) {
   tabs.forEach((tab, idx) => {
     tab.classList.toggle('lb-on', idx === ti);
   });
-  ctx.pgEl.querySelectorAll('.lb-ap-sel, .lb-ap-tag').forEach((el) => {
-    el.remove();
-  });
-  const tbEl = ctx.pgEl.querySelector(`.lb-ap-tb[data-t="${ti}"]`);
-  if (tbEl) {
-    const sel = $('div', { class: 'lb-ap-sel' });
-    sel.style.left = tbEl.style.left;
-    sel.style.top = tbEl.style.top;
-    sel.style.width = tbEl.style.width;
-    sel.style.height = tbEl.style.height;
-    const tag = $('div', { class: 'lb-ap-tag' }, `Table ${ti + 1}`);
-    tag.style.top = tbEl.style.top;
-    tag.style.right = `${100 - Number.parseFloat(tbEl.style.left) - Number.parseFloat(tbEl.style.width)}%`;
-    ctx.pgEl.append(sel, tag);
-  }
+  placeSelection(ctx.pgEl, ctx.tablePos[ti], ti);
   ctx.renderControlsOnly();
 }
 
@@ -316,19 +339,14 @@ function buildTablePreview(ctx, block, W, H) {
     'data-t': ti,
     ...(block.largeRows ? { 'data-big': '1' } : {}),
   });
+  const blockPos = { ...posStyle(block, W, H), right: pct(W - (block.x + block.w), W) };
+  ctx.tablePos[ti] = blockPos;
   Object.assign(tb.style, posStyle(block, W, H), {
     gridTemplateColumns: block.colWidths.map((w) => `${w}fr`).join(' '),
     gridTemplateRows: block.rowHeights.map((h) => `${h}fr`).join(' '),
   });
 
-  if (!ctx.checking && ti === ctx.s.table.cur) {
-    const sel = $('div', { class: 'lb-ap-sel' });
-    Object.assign(sel.style, posStyle(block, W, H));
-    const tag = $('div', { class: 'lb-ap-tag' }, `Table ${ti + 1}`);
-    tag.style.top = pct(H - (block.y + block.h), H);
-    tag.style.right = pct(W - (block.x + block.w), W);
-    ctx.pgEl.append(sel, tag);
-  }
+  if (!ctx.checking && ti === ctx.s.table.cur) placeSelection(ctx.pgEl, blockPos, ti);
 
   if (!ctx.checking) {
     tb.addEventListener('click', (e) => {
@@ -369,27 +387,34 @@ function buildTablePreview(ctx, block, W, H) {
       if (!e.relatedTarget?.closest?.('.lb-ap-tb')) ctx.pgEl.querySelector('.lb-ap-tip')?.remove();
     });
     const applyValue = (raw) => {
+      if (!inp.isConnected) return;
       let val = raw;
-      const pending = ctx.font?.ensureFor(val, () => applyValue(inp.value));
+      const pending = ctx.font?.ensureFor(val, () => {
+        if (inp.isConnected) applyValue(inp.value);
+      });
+      assign(lastValid);
+      const skip = snapshotOverflowing(t, ctx.font, cell.isHeader, cell.bodyRow, cell.c);
       assign(val);
       let widths = computeColumnWidths(t, A4.width - 2 * MARGIN);
       let full = false;
-      if (!pending && ctx.font && !tableLabelsFit(t, widths, ctx.font)) {
+      if (!pending && ctx.font && !tableLabelsFit(t, widths, ctx.font, skip)) {
         full = true;
         if ([...val].length <= [...lastValid].length + 2) {
           assign(lastValid);
-          if (tableLabelsFit(t, computeColumnWidths(t, A4.width - 2 * MARGIN), ctx.font)) val = lastValid;
-          else val = fitLabelPrefix(t, assign, val, ctx.font);
+          if (tableLabelsFit(t, computeColumnWidths(t, A4.width - 2 * MARGIN), ctx.font, skip)) val = lastValid;
+          else val = fitLabelPrefix(t, assign, val, ctx.font, skip);
         } else {
-          val = fitLabelPrefix(t, assign, val, ctx.font);
+          val = fitLabelPrefix(t, assign, val, ctx.font, skip);
         }
         assign(val);
         widths = computeColumnWidths(t, A4.width - 2 * MARGIN);
         const pos = Math.min(inp.selectionStart ?? val.length, val.length);
         inp.value = val;
-        try {
-          inp.setSelectionRange(pos, pos);
-        } catch (_) {}
+        if (document.activeElement === inp) {
+          try {
+            inp.setSelectionRange(pos, pos);
+          } catch (_) {}
+        }
       }
       lastValid = val;
       const filled = val.trim().length > 0;
@@ -407,12 +432,18 @@ function buildTablePreview(ctx, block, W, H) {
 
 function renderPreview(ctx) {
   ctx.s.exercise = ctx.selectEl.value;
-  const layout = layoutPage(ctx.s, headingOpts(ctx));
+  const opts = headingOpts(ctx);
+  const layout = layoutPage(ctx.s, opts);
   const { width: W, height: H, heading, blocks } = layout;
+  ctx.tablePos = [];
   ctx.pgEl.replaceChildren();
   ctx.pgEl.style.aspectRatio = `${W} / ${H}`;
 
-  const hd = $('div', { class: 'lb-ap-hd' }, heading.title, $('small', {}, heading.subtitle));
+  const ht = $('span', {}, heading.title);
+  if (ctx.s.kind === 'table') {
+    Object.assign(ht.style, { display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: String(opts.headingLines), overflow: 'hidden' });
+  }
+  const hd = $('div', { class: 'lb-ap-hd' }, ht, $('small', {}, heading.subtitle));
   hd.style.left = pct(heading.x, W);
   hd.style.right = pct(heading.x, W);
   hd.style.top = pct(H - (heading.titleY + 12), H);
@@ -444,7 +475,8 @@ function renderPreview(ctx) {
   else ctx.capEl.textContent = 'Preview · added after the last page';
 }
 
-function renderAll(ctx) {
+function renderAll(ctx, focusSel = null) {
+  const prevFocusId = ctx.dlg?.contains(document.activeElement) ? document.activeElement.id : '';
   ctx.titleEl.textContent = ctx.checking ? 'Check your table page' : ctx.isEdit ? `Edit page ${ctx.pageNumber}` : 'Add a page';
   ctx.exWrap.hidden = ctx.checking;
   ctx.tabsEl.hidden = ctx.checking;
@@ -464,7 +496,7 @@ function renderAll(ctx) {
           id: 'lbAddPageBack',
           onclick: () => {
             ctx.checking = false;
-            ctx.render();
+            ctx.render('#lbAddPageOk');
           },
         },
         'Back',
@@ -492,7 +524,7 @@ function renderAll(ctx) {
           onclick: () => {
             if (ctx.s.kind === 'table') {
               ctx.checking = true;
-              ctx.render();
+              ctx.render('#lbAddPageConfirm');
             } else {
               void ctx.submit();
             }
@@ -502,6 +534,11 @@ function renderAll(ctx) {
       ),
     );
   }
+  const target =
+    (focusSel && ctx.dlg?.querySelector(focusSel)) ||
+    (prevFocusId && ctx.dlg?.querySelector(`#${CSS.escape(prevFocusId)}`)) ||
+    (ctx.dlg && !ctx.dlg.contains(document.activeElement) ? ctx.dlg.querySelector('button:not(:disabled), select:not(:disabled)') : null);
+  target?.focus?.();
 }
 
 export function askAddPage({ preselect, initial = null, pageNumber = null, checkLoss = null } = {}) {
@@ -527,6 +564,8 @@ export function askAddPage({ preselect, initial = null, pageNumber = null, check
       checking: false,
       submitting: false,
       font: null,
+      dlg: null,
+      tablePos: [],
       titleEl,
       exWrap,
       selectEl: select,
@@ -544,8 +583,9 @@ export function askAddPage({ preselect, initial = null, pageNumber = null, check
         else if (ctx.s.kind === 'text') ctx.ctlEl.replaceChildren(...buildTextControls(ctx));
         else ctx.ctlEl.replaceChildren(...buildTableControls(ctx));
       },
-      render: () => renderAll(ctx),
+      render: (focusSel) => renderAll(ctx, focusSel),
       close: (val) => {
+        document.removeEventListener('keydown', onKey, true);
         overlay.remove();
         prev?.focus?.();
         resolve(val);
@@ -556,6 +596,15 @@ export function askAddPage({ preselect, initial = null, pageNumber = null, check
         try {
           ctx.s.exercise = select.value;
           const out = normalizeChoice(ctx.s);
+          if (out.kind === 'table') {
+            ctx.font ||= await liveFont().catch(() => null);
+            if (ctx.font) {
+              const allLabels = out.table.tables.flatMap((t) => [...t.headers, ...t.labels.flat()]).join('');
+              await new Promise((done) => {
+                if (!ctx.font.ensureFor(allLabels, done)) done();
+              });
+            }
+          }
           if (checkLoss) {
             const msg = checkLoss(out);
             if (msg && !(await askConfirm('Some content on this page will be removed', msg, isEdit ? 'Save changes' : 'Add page', true))) return;
@@ -588,7 +637,7 @@ export function askAddPage({ preselect, initial = null, pageNumber = null, check
             onclick: () => {
               ctx.s.kind = k;
               if (k === 'table') trimTablesToFit(ctx);
-              ctx.render();
+              ctx.render(`#lbTab${label}`);
             },
           },
           svgIcon(TAB_ICONS[k]),
@@ -606,6 +655,7 @@ export function askAddPage({ preselect, initial = null, pageNumber = null, check
     const leftPane = $('div', { class: 'lb-ap-left' }, titleEl, exWrap, tabsEl, ctlEl, $('div', { class: 'lb-ap-sp' }), ftEl);
     const rightPane = $('div', { class: 'lb-ap-right' }, pgEl, capEl);
     const dlg = $('div', { class: 'lb-modal lb-ap-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': isEdit ? 'Edit page' : 'Add a page' }, leftPane, rightPane);
+    ctx.dlg = dlg;
     const overlay = $(
       'div',
       {
@@ -617,15 +667,18 @@ export function askAddPage({ preselect, initial = null, pageNumber = null, check
       dlg,
     );
 
-    overlay.addEventListener('keydown', (e) => {
+    const onKey = (e) => {
+      if ([...document.querySelectorAll('.lb-modal-backdrop')].at(-1) !== overlay) return;
       if (e.key === 'Escape') {
+        e.preventDefault();
         e.stopPropagation();
         if (ctx.checking) {
           ctx.checking = false;
-          ctx.render();
+          ctx.render('#lbAddPageOk');
         } else ctx.close(null);
       } else trapFocus(dlg, e);
-    });
+    };
+    document.addEventListener('keydown', onKey, true);
 
     ctx.render();
     document.body.append(overlay);

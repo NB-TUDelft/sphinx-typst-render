@@ -2,10 +2,10 @@
 summary: >-
   Record (`2026-12-03`): replaced the separate Image/Text page buttons with
   one Add page composer (`layout.js`, `add_page.js`), added atomic in-place
-  Edit page with a 30 s Undo bar, R1/R2 multi-column auto-proportioned tables
-  with Check step and 1-or-2-row DoNotScroll hard stops, lazy Noto Sans font
-  fallback (`~7.45 MB` bundle, no CJK), safe `dropPageField()`, and Biome
-  cleanup.
+  Edit page with a 30 s Undo bar, multi-column auto-proportioned tables with
+  editable headers/labels, Check step, and 1-or-2-row DoNotScroll hard stops,
+  lazy Noto Sans font fallback (`~7.45 MB` bundle, no CJK), safe
+  `dropPageField()`, and Biome cleanup.
 ---
 
 # Add page, Edit page, table composer and font fallback (`2026-12-03`)
@@ -23,8 +23,9 @@ exports without inflating download traffic.
   computing heading (`maxHeadingLines()` shared with PDF generation), image
   grid (1–3 × 1–6 + optional notes), text (1–3 boxes) and table (1–3 tables
   with stable `id`s + trailing text box ≥ 60 pt) blocks, plus
-  `computeColumnWidths()` for R1/R2 proportional column sizing without
-  reordering columns, `maxRowsForTable()`, and `canAddTable()`.
+  `computeColumnWidths()` for proportional column sizing from each column's
+  longest typed header or row label without reordering columns,
+  `maxRowsForTable()`, and `canAddTable()`.
 - `editor/src/add_page.js`, `editor/src/toolbar.js`, `editor/src/dialogs.js`,
   `editor/src/state.js`, `editor/src/main.js`, `editor/src/util.js`,
   `editor/src/editor.css`: replaced the separate Image/Text page buttons with
@@ -33,11 +34,12 @@ exports without inflating download traffic.
   with `exerciseSelect()` preserving custom exercise names). The two-pane
   picker renders a live to-scale preview from `layout.js`, supports direct
   editing of any header or body cell with a persistent reminder pop-up,
-  hard-stops overflowing labels against `liveFont()` after column
-  re-proportioning (`Cell is full`), switches only non-empty cells to the fixed
-  label look, and includes a **Check your table page** step before inserting or
-  saving changes. Shared modal focus trapping (`trapFocus()`), SVG icon
-  creation (`svgIcon()`), and `updatePageButtons()` were cleaned up alongside.
+  hard-stops overflowing labels via `fitLabelPrefix()` against `liveFont()`
+  metrics after column re-proportioning (`Cell is full`), switches only
+  non-empty cells to the fixed label look, and includes a **Check your table
+  page** step before inserting or saving changes. Shared modal focus trapping
+  (`trapFocus()`), SVG icon creation (`svgIcon()`), and `updatePageButtons()`
+  were cleaned up alongside.
 - `editor/src/pages.js` and `editor/src/document.js`:
   - Unified `insertPage(choice)` and `editCurrentPage()`, storing only the
     active kind's configuration in `LogbookPageLayout` while remaining backward
@@ -68,17 +70,21 @@ exports without inflating download traffic.
     browser downloads (unrecognized glyphs safely fall back to `?`).
   - Added lazy per-document `createFontResolver(pl)` chains (`LiberationSans` →
     `NotoSans` Regular and Bold, plus `TimesRomanBold` → `LiberationSans-Bold` →
-    `NotoSans-Bold` for table headers), run-splitting, `FontFace`-cached
-    `drawRuns()`, and cache eviction on failed font fetches.
+    `NotoSans-Bold` for table headers), run-splitting, page-cached PDF font
+    resource keys (`runFontKey()`) in `drawRuns()` and `exportContext()`, and
+    cache eviction on failed font fetches.
   - `liveFont()` in `hints.js` probes LiberationSans's SFNT `cmap` table
     (`sfntHasGlyph`) so 2D `<canvas>` OS font substitution cannot hide missing
-    glyphs, lazy-loads `NotoSans-Regular` once with deduplicated callbacks,
-    enforces hard character auto-stop on 1- and 2-line `DoNotScroll` cells
-    using exact `fitPrefix()` instead of sentence-splitting `splitPoint()` (so
-    decimals/sentences on line 2 are preserved), and keeps `~N characters left`
-    hints. `export.js` checks `DoNotScroll` boxes against `MIN_PT` (`6 pt`) so
-    editor-capped answers pass without prompting while externally overfilled
-    boxes are caught by the overflow dialog.
+    glyphs and lazy-loads browser `FontFace` instances (`LbLiberation` and
+    `LbNoto`) once with deduplicated callbacks. Inside `hintBox()`,
+    `enforceDoNotScroll()` enforces hard character auto-stop on 1- and 2-line
+    `DoNotScroll` cells by binary-searching code points against `fitsAt()` and
+    live `<textarea>` `scrollHeight <= clientHeight + 1` (so decimals and
+    sentences on line 2 are preserved without sentence-splitting truncation)
+    while keeping `~N characters left` hints. `export.js` checks `DoNotScroll`
+    boxes against `MIN_PT` (`6 pt`) so editor-capped answers pass without
+    prompting while externally overfilled boxes are caught by the overflow
+    dialog.
 - `editor/biome.json` and docs: bumped `$schema` to `2.6.9`, included
   `coverage.mjs`, dropped the obsolete `src/**/*.html` `noNoninteractiveTabindex`
   override, and updated `README.md` and `docs/kb/`.
@@ -89,8 +95,8 @@ docs/kb/housekeeping.py --check`, `uv run ruff format --check .`, `uv run pytest
 -q` (including `tests/test_editor_layout.py` exhaustive A4 bounds and
 non-overlap checks), and `uv run --with playwright --with pypdf python
 tools/editor_test.py` (checks `17a`, `22a`, `43`–`48` covering fresh Add page,
-R1/R2 preview hard-stop & auto-width, Check step, 1-/2-line `DoNotScroll`
-with sentence punctuation, lazy `NotoSans` fallback and unsupported `?`
-fallback, Table export reopen round-trip, Edit image/table/ink lossless
-preservation, deleting Table 1 keeping Table 2 answers, Edit Undo bar safety,
-and legacy pre-1.1.5 `image` + `text` compat).
+arbitrary-column table preview hard-stop & auto-width, Check step, 1-/2-line
+`DoNotScroll` with sentence punctuation, lazy `NotoSans` fallback and
+unsupported `?` fallback, Table export reopen round-trip, Edit image/table/ink
+lossless preservation, deleting Table 1 keeping Table 2 answers, Edit Undo bar
+safety, and legacy pre-1.1.5 `image` + `text` compat).

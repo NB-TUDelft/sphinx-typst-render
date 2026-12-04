@@ -6,7 +6,7 @@ export const A4 = { width: 595.28, height: 841.89 };
 export const MARGIN = 40;
 export const MIN_TEXT_H = 60;
 export const BLOCK_GAP = 14;
-export const IMAGE_GAP = 8;
+const IMAGE_GAP = 8;
 export const CELL_INSET = 4;
 export const HEADER_ROW_H = 24;
 export const BODY_ROW_H = 24; // 16 pt fill-in box + 2 * 4 pt inset
@@ -94,9 +94,7 @@ export function normalizeChoice(choice) {
 function estimateTextWidthPt(str, size = 9) {
   let units = 0;
   for (const ch of String(str || '').trim()) {
-    const cp = ch.codePointAt(0);
-    if (cp >= 0x2e80) units += 1.0;
-    else if ('WMm@&%'.includes(ch)) units += 0.85;
+    if ('WMm@&%'.includes(ch)) units += 0.85;
     else if ("iIlj1.,:;!'| ".includes(ch)) units += 0.3;
     else units += 0.56;
   }
@@ -193,8 +191,8 @@ export function computeColumnWidths(table, contentWidth = A4.width - 2 * MARGIN)
   return normalizeWidths(desired, contentWidth, Math.min(MIN_COL_W, contentWidth / cols));
 }
 
-export const bodyRowHeight = (table) => (table?.largeRows ? LARGE_ROW_H : BODY_ROW_H);
-export const tableHeight = (table) => HEADER_ROW_H + Math.max(1, Math.trunc(Number(table?.rows) || 1)) * bodyRowHeight(table);
+const bodyRowHeight = (table) => (table?.largeRows ? LARGE_ROW_H : BODY_ROW_H);
+const tableHeight = (table) => HEADER_ROW_H + Math.max(1, Math.trunc(Number(table?.rows) || 1)) * bodyRowHeight(table);
 
 function contentFrame(opts = {}) {
   const width = opts.width ?? A4.width;

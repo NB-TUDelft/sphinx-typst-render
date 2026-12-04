@@ -25,7 +25,7 @@ import { askOverflow } from './dialogs.js';
 import { documentBytes, exerciseAt, finishEditing } from './document.js';
 import { app, KEY, state } from './state.js';
 import { setSaveBadge } from './status.js';
-import { boxOf, createFontResolver, daSize, drawFieldText, drawRuns, fitSize, fitsAt, LEAD, splitPoint, startSize, wrapLines } from './text.js';
+import { boxOf, createFontResolver, daSize, drawFieldText, drawRuns, fitSize, fitsAt, LEAD, runFontKey, splitPoint, startSize, wrapLines } from './text.js';
 import { nowIso, toast } from './util.js';
 
 // Prefix of the invisible labels around every answer, e.g. [[FORM:field ...]].
@@ -100,16 +100,7 @@ async function exportContext(a) {
   const font = regular.primaryFont();
   const ctx = pl.context;
   const acro = pl.catalog.lookup(N('AcroForm'));
-  const pageFontKeys = new WeakMap();
-  const fontKey = (page, f = font) => {
-    let byFont = pageFontKeys.get(page);
-    if (!byFont) {
-      byFont = new Map();
-      pageFontKeys.set(page, byFont);
-    }
-    if (!byFont.has(f)) byFont.set(f, page.node.newFontDictionary(f.name, f.ref));
-    return byFont.get(f);
-  };
+  const fontKey = (page, f = font) => runFontKey(page, f);
   return {
     pl,
     ctx,

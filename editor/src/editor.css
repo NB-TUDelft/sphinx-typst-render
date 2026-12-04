@@ -1134,14 +1134,14 @@ body.lb-side-open #lbSide {
 .lb-ap-tab.lb-on .lb-ap-tnm {
 	color: var(--lb-navy);
 }
-.lb-ap-tx {
+.lb-ap-tdel {
 	width: 18px;
 	padding-right: 4px;
 	color: var(--lb-muted);
 	font-size: 15px;
 	line-height: 1;
 }
-.lb-ap-tx:hover {
+.lb-ap-tdel:hover {
 	color: var(--lb-danger);
 }
 .lb-ap-tadd {
@@ -1355,11 +1355,6 @@ body.lb-side-open #lbSide {
 		height: 320px;
 	}
 }
-@media print {
-	.lb-undo {
-		display: none;
-	}
-}
 
 /* ------------------------------------------------------------------ printing */
 /* Only the pages viewer.js rendered for print, as in pdf.js's print service. */
@@ -1371,6 +1366,7 @@ body.lb-side-open #lbSide {
 	#lbBar,
 	.lb-slot,
 	.lb-restore,
+	.lb-undo,
 	.lb-toast,
 	.lb-hint,
 	.lb-mirror {

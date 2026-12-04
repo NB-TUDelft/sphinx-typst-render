@@ -128,8 +128,8 @@ export async function liveFont() {
 
   // pt and px scale alike, so a width at "size px" is the width at size pt.
   measurer = {
-    widthOfTextAtSize: (s, size) => {
-      cx.font = `${size}px LbLiberation, LbNoto`;
+    widthOfTextAtSize: (s, size, bold = false) => {
+      cx.font = `${bold ? 'bold ' : ''}${size}px LbLiberation, LbNoto`;
       return cx.measureText(s).width;
     },
     ensureFor: (text, onLoaded) => {
@@ -313,15 +313,17 @@ function hintBox(pv, f, font, el) {
     }
     const pos = Math.min(origSel ?? trimmed.length, trimmed.length);
     el.value = trimmed;
-    try {
-      el.setSelectionRange(pos, pos);
-    } catch (_) {}
+    if (document.activeElement === el) {
+      try {
+        el.setSelectionRange(pos, pos);
+      } catch (_) {}
+    }
     el.dataset.lbTruncating = '1';
     el.dispatchEvent(new Event('input', { bubbles: true }));
     delete el.dataset.lbTruncating;
     return trimmed;
   };
-  const update = () => {
+  const update = (fromInput = false) => {
     if (!el.isConnected) {
       liveUpdates.delete(update);
       return;
@@ -335,10 +337,10 @@ function hintBox(pv, f, font, el) {
       el.style.overflow = 'hidden';
     }
     let text = el.value.replace(/\r\n?/g, '\n');
-    const pending = font.ensureFor(text, update);
-    text = enforceDoNotScroll(text, pending);
+    const pending = font.ensureFor(text, () => update(fromInput));
+    if (fromInput) text = enforceDoNotScroll(text, pending);
     const m = measure(f, font, text);
-    if (!f.multi) capLength(el, text, m);
+    if (!f.multi && !f.doNotScroll) capLength(el, text, m);
     markMoving(box, text, f.multi && !f.doNotScroll ? m.cut : undefined); // yellow mark on the part that moves
     // the hint, only while this box has focus, and one at a time
     const focused = document.activeElement === el;
@@ -347,13 +349,13 @@ function hintBox(pv, f, font, el) {
     showHint(box, msg, (!f.doNotScroll && m.moved) || m.left <= 0, place);
   };
   liveUpdates.add(update);
-  el.addEventListener('input', update);
-  el.addEventListener('focus', update);
-  el.addEventListener('blur', update);
+  el.addEventListener('input', () => update(true));
+  el.addEventListener('focus', () => update(false));
+  el.addEventListener('blur', () => update(false));
   el.addEventListener('scroll', () => {
     if (box.mirror) box.mirror.scrollTop = el.scrollTop;
   });
-  update();
+  update(false);
 }
 
 // A single-line box takes no more characters than fit, nor more than its own cap.

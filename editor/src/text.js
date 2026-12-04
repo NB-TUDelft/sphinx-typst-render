@@ -21,7 +21,7 @@ const CHAIN_TIERS = {
 };
 
 const fontCache = new Map();
-export function loadFontAsset(relPath) {
+function loadFontAsset(relPath) {
   if (!fontCache.has(relPath)) {
     const p = fetch(assetUrl(relPath))
       .then((r) => {
@@ -41,7 +41,7 @@ export const loadNotoRegular = () => loadFontAsset(FONT_ASSETS['noto-reg']);
 
 // fontkit embeds TrueType/OpenType fonts. Nothing else needs it, so the build
 // splits it into a chunk of its own that loads on first use.
-export const loadFontkit = () => import('@pdf-lib/fontkit').then((m) => m.default);
+const loadFontkit = () => import('@pdf-lib/fontkit').then((m) => m.default);
 
 const standIn = (c) => (/[‐-―]/.test(c) ? '-' : '?');
 
@@ -138,7 +138,7 @@ export function createFontResolver(pl) {
 }
 
 const pageRunFontKeys = new WeakMap();
-function runFontKey(page, font) {
+export function runFontKey(page, font) {
   let byFont = pageRunFontKeys.get(page);
   if (!byFont) {
     byFont = new Map();
@@ -228,13 +228,17 @@ const operands = (da, op, count) => {
 };
 export const daSize = (da) => operands(da, 'Tf', 1)?.[0] || 0;
 export const startSize = (ff, sizeDA, h) => sizeDA || (ff & 4096 ? 10 : Math.min(12, (h - 2) / 1.2));
-export const fitsAt = (font, text, multi, w, h, size, extraLines = 0) =>
-  multi ? (wrapLines(text, font, size, w - 2 * PAD).length + extraLines) * size * LEAD <= h - 2 * PAD : font.widthOfTextAtSize(text.replaceAll('\n', ' '), size) <= w - 2 * PAD;
+export const fitsAt = (font, text, multi, w, h, size, extraLines = 0, maxLines = 0) => {
+  if (!multi) return font.widthOfTextAtSize(text.replaceAll('\n', ' '), size) <= w - 2 * PAD;
+  const lines = wrapLines(text, font, size, w - 2 * PAD).length;
+  if (maxLines > 0 && lines > maxLines) return false;
+  return (lines + extraLines) * size * LEAD <= h - 2 * PAD;
+};
 // Largest size from `start` down to MIN_PT (1 pt integer steps) at which the text fits; null if none.
-export function fitSize(font, text, multi, w, h, start, extraLines = 0) {
-  if (fitsAt(font, text, multi, w, h, start, extraLines)) return start;
+export function fitSize(font, text, multi, w, h, start, extraLines = 0, maxLines = 0) {
+  if (fitsAt(font, text, multi, w, h, start, extraLines, maxLines)) return start;
   for (let s = Math.floor(start) - (Math.floor(start) === start ? 1 : 0); s >= MIN_PT; s -= 1) {
-    if (fitsAt(font, text, multi, w, h, s, extraLines)) return s;
+    if (fitsAt(font, text, multi, w, h, s, extraLines, maxLines)) return s;
   }
   return null;
 }

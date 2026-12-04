@@ -60,6 +60,8 @@ IDB_JS = """async ([name, op, entries]) => {
     const q = fn(t.objectStore('autosave')); t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); });
   let out = null;
   if (op === 'seed') for (const [k, time, n] of entries) await run('readwrite', s => s.put({ bytes: new Uint8Array(n), time }, k));
+  if (op === 'del') for (const k of entries) await run('readwrite', s => s.delete(k));
+  if (op === 'clear') await run('readwrite', s => s.clear());
   if (op === 'dump') { out = {}; for (const k of await run('readonly', s => s.getAllKeys())) {
     const v = await run('readonly', s => s.get(k)); out[k] = [v?.bytes?.length ?? null, v?.time ?? null]; } }
   db.close();
@@ -706,7 +708,7 @@ def same_place(before, after):
 
 
 def check_add_edit_table_and_fonts(pg, cov, record, out, png_path):
-    """Add page defaults, R1/R2 table picker, Check step, Large-row DoNotScroll, Noto/CJK export, Edit page + Undo, and legacy compat."""
+    """Add page defaults, editable table picker, Check step, 1-/2-row DoNotScroll, Noto export, Edit + Undo, and legacy compat."""
     # Add page always opens fresh on an empty default Image 1x1 page.
     pg.click("#lbAddPage")
     pg.click("#lbTabText")
@@ -720,12 +722,14 @@ def check_add_edit_table_and_fonts(pg, cov, record, out, png_path):
     )
     record("43_add_page_opens_fresh", fresh_ok, "always opens on Image 1x1 with notes")
 
-    # Table tab: 1..3 tables, R1/R2 direct preview editing, auto-width, Check step, Back keeps choices.
+    # Table tab: 1..3 tables, arbitrary header/body cell editing, auto-width, hard stops, Check step, Back keeps choices.
     pg.click("#lbTabTable")
     pg.click("#lbTableAdd")
     pg.click("#lbTableTab_0")
     pg.click("#lbTableLarge")
-    # Type into header and multiple columns (R1/R2), checking live pop-up, hard-stop, and auto-width.
+    # Verify tab remove button does not collide with preview text-box positioning,
+    # test 1-line header hard-stop, 2-line Large-row preview hard-stop, and dynamic column widths.
+    del_pos = pg.evaluate("getComputedStyle(document.getElementById('lbTableDel_0')).position")
     h0 = '.lb-ap-tb[data-t="0"] [data-r="h"][data-c="0"] .lb-ap-inp'
     h1 = '.lb-ap-tb[data-t="0"] [data-r="h"][data-c="1"] .lb-ap-inp'
     r0c0 = '.lb-ap-tb[data-t="0"] [data-r="0"][data-c="0"] .lb-ap-inp'
@@ -736,6 +740,8 @@ def check_add_edit_table_and_fonts(pg, cov, record, out, png_path):
     )
     pg.fill(h0, "R1")
     tip_ok = pg.evaluate("!!document.querySelector('.lb-ap-tip')")
+    pg.fill(r0c0, "line 1\nline 2\nline 3")
+    two_line_preview_ok = pg.input_value(r0c0).count("\n") <= 1
     pg.fill(h1, "Measured voltage across resistor (mV)")
     pg.fill(r0c0, "Low pass ₀")
     pg.fill(r0c2, "mV")
@@ -749,8 +755,8 @@ def check_add_edit_table_and_fonts(pg, cov, record, out, png_path):
     }""")
     record(
         "44a_table_r1_r2_and_auto_width",
-        tip_ok and preview_stopped and r1r2_ok,
-        f"tip={tip_ok}, stopped={preview_stopped}, r1r2={r1r2_ok}",
+        del_pos != "absolute" and tip_ok and preview_stopped and two_line_preview_ok and r1r2_ok,
+        f"del_pos={del_pos!r}, tip={tip_ok}, stopped={preview_stopped}, two_line={two_line_preview_ok}, r1r2={r1r2_ok}",
     )
 
     # Clicking table 2 in preview selects Table 2 tab; long exercise title trims rows cleanly.
@@ -907,7 +913,19 @@ def check_add_edit_table_and_fonts(pg, cov, record, out, png_path):
         arg=img_page_num,
         timeout=30000,
     )
-    record("47a_edit_image_lossless_and_undo", img_kept and notes_kept, f"img_kept={img_kept}, notes_kept={notes_kept}")
+    pg.wait_for_selector(
+        f'.page[data-page-number="{img_page_num}"] .annotationLayer textarea', state="attached", timeout=15000
+    )
+    img_undone = pg.evaluate("s => !!window.typstRenderEditor.state().images['slot:' + s]", slot1)
+    notes_undone = pg.evaluate(
+        "n => [...document.querySelectorAll(`.page[data-page-number='${n}'] .annotationLayer textarea`)].find(t => t.name.startsWith('added_notes_'))?.value === 'Keep my photo notes'",
+        img_page_num,
+    )
+    record(
+        "47a_edit_image_lossless_and_undo",
+        img_kept and notes_kept and img_undone and notes_undone,
+        f"img_kept={img_kept}, notes_kept={notes_kept}, img_undone={img_undone}, notes_undone={notes_undone}",
+    )
 
     # Add a Text page with typed text so both legacy image and text pages are tested below.
     pages_with_img = pg.evaluate(PAGE_COUNT_JS)
@@ -1012,17 +1030,7 @@ def check_add_edit_table_and_fonts(pg, cov, record, out, png_path):
 
     # Reopening exported table PDF on a clean browser unparks its form fields and preserves LogbookPageLayout.
     cov.save()
-    pg.evaluate("""() => new Promise((res, rej) => {
-        const r = indexedDB.open('typst-render-editor', 1);
-        r.onsuccess = () => {
-            const db = r.result;
-            const tx = db.transaction('autosave', 'readwrite');
-            tx.objectStore('autosave').delete('sheet');
-            tx.oncomplete = () => { db.close(); res(true); };
-            tx.onerror = () => rej(tx.error);
-        };
-        r.onerror = () => rej(r.error);
-    })""")
+    pg.evaluate(IDB_JS, [STORE, "del", ["sheet"]])
     pg.goto(pg.url.split("?")[0] + "?file=../../table_export.pdf")
     wait_editor(pg)
     pg.fill("#lbPageNumber", str(tbl_page))
@@ -1052,17 +1060,7 @@ def check_add_edit_table_and_fonts(pg, cov, record, out, png_path):
     writer.write(buf)
     (out / "legacy_compat.pdf").write_bytes(buf.getvalue())
     cov.save()
-    pg.evaluate("""() => new Promise((res, rej) => {
-        const r = indexedDB.open('typst-render-editor', 1);
-        r.onsuccess = () => {
-            const db = r.result;
-            const tx = db.transaction('autosave', 'readwrite');
-            tx.objectStore('autosave').delete('sheet');
-            tx.oncomplete = () => { db.close(); res(true); };
-            tx.onerror = () => rej(tx.error);
-        };
-        r.onerror = () => rej(r.error);
-    })""")
+    pg.evaluate(IDB_JS, [STORE, "del", ["sheet"]])
     pg.goto(pg.url.split("?")[0] + "?file=../../legacy_compat.pdf")
     wait_editor(pg)
     pg.fill("#lbPageNumber", str(img_page_num))
@@ -1307,17 +1305,7 @@ def check_reloads(pg, cov, record, version_file):
         )
 
         # Quiet update reload on an unedited document suppresses the New logbook welcome modal.
-        pg.evaluate("""() => new Promise((res, rej) => {
-            const r = indexedDB.open('typst-render-editor', 1);
-            r.onsuccess = () => {
-                const db = r.result;
-                const tx = db.transaction('autosave', 'readwrite');
-                tx.objectStore('autosave').clear();
-                tx.oncomplete = () => { db.close(); res(true); };
-                tx.onerror = () => rej(tx.error);
-            };
-            r.onerror = () => rej(r.error);
-        })""")
+        pg.evaluate(IDB_JS, [STORE, "clear", []])
         deploy("99.0.7")
         pg.evaluate(HIDE_TAB_JS)
         cov.save()
@@ -1394,6 +1382,7 @@ def check_reloads(pg, cov, record, version_file):
         deploy("99.0.6", bundle=False)
         pg.evaluate(HIDE_TAB_JS)
         pg.evaluate("""() => {
+            window.__noReloadSentinel = 1;
             Object.defineProperty(window, 'sessionStorage', {
                 configurable: true,
                 get: () => ({ getItem: () => null, setItem: () => { throw new Error('blocked'); }, removeItem: () => {} })
@@ -1401,10 +1390,11 @@ def check_reloads(pg, cov, record, version_file):
             window.typstRenderEditor.checkForUpdate({ hiddenMs: 200 });
         }""")
         time.sleep(0.6)
+        stayed = pg.evaluate("window.__noReloadSentinel === 1 && document.hidden === true")
         record(
             "49c_blocked_session_aborts_autoreload",
-            "99.0.6" not in (pg.evaluate("document.body.innerText") or ""),
-            "did not loop when sessionStorage failed",
+            stayed,
+            "did not reload or loop when sessionStorage failed",
         )
     finally:
         version_file.write_text(json.dumps({"version": running}) + "\n", encoding="utf-8")
