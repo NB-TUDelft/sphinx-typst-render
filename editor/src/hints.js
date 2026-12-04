@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { app } from './state.js';
-import { boxOf, fitsAt, LEAD, loadFieldFont, loadNotoRegular, PAD, splitPoint, startSize, wrapLines } from './text.js';
+import { boxOf, fitsAt, LEAD, loadFieldFont, loadNotoRegular, notoHas, PAD, splitPoint, startSize, wrapLines } from './text.js';
 import { $ } from './util.js';
 
 // -------------------------------------------------------------- live hints
@@ -136,7 +136,7 @@ export async function liveFont() {
       if (notoState === 'loaded' || notoState === 'failed') return false;
       for (const ch of String(text || '')) {
         const cp = ch.codePointAt(0);
-        if (cp <= 0x7e || ch === '\n' || ch === '\r' || libHas(cp)) continue;
+        if (cp <= 0x7e || ch === '\n' || ch === '\r' || libHas(cp) || !notoHas(cp)) continue;
         return loadNoto(onLoaded);
       }
       return false;

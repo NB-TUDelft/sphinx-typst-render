@@ -6,7 +6,9 @@ import { assetUrl } from './viewer.js';
 
 // Fonts are fetched lazily and cached by path. Regular and Bold start with
 // Liberation Sans (Latin, Greek, math, Cyrillic) and fall back to Noto Sans
-// only when text uses characters Liberation Sans lacks. Table headers start
+// only when text uses characters Liberation Sans lacks and Noto Sans has
+// (subscripts, more Latin, Greek and Cyrillic; no CJK). Anything else is drawn
+// as a stand-in without fetching Noto. Table headers start
 // with TimesRomanBold (WinAnsi) before falling back the same way.
 const FONT_ASSETS = {
   'lib-reg': 'pdfjs/standard_fonts/LiberationSans-Regular.ttf',
@@ -36,6 +38,24 @@ function loadFontAsset(relPath) {
   }
   return fontCache.get(relPath);
 }
+// Whether Noto Sans has a character. The build fills in its ranges; without
+// them (a plain module import, as in the layout tests) assume it does.
+const NOTO_RANGES = typeof __NOTO_RANGES__ === 'undefined' ? null : __NOTO_RANGES__;
+export function notoHas(cp) {
+  if (!NOTO_RANGES) return true;
+  let lo = 0;
+  let hi = NOTO_RANGES.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const [first, last] = NOTO_RANGES[mid];
+    if (cp < first) hi = mid - 1;
+    else if (cp > last) lo = mid + 1;
+    else return true;
+  }
+  return false;
+}
+const isNoto = (id) => id.startsWith('noto-');
+
 export const loadFieldFont = () => loadFontAsset(FONT_ASSETS['lib-reg']);
 export const loadNotoRegular = () => loadFontAsset(FONT_ASSETS['noto-reg']);
 
@@ -86,7 +106,8 @@ export function createFontResolver(pl) {
       const entry = await embedTier(tiers[index]);
       loaded[index] = entry;
       if (index + 1 >= tiers.length) return;
-      const missing = codePoints.filter((cp) => !entry.charset.has(cp));
+      // Noto is ~630 KB: fetched only for characters it can actually draw.
+      const missing = codePoints.filter((cp) => !entry.charset.has(cp) && (!isNoto(tiers[index + 1]) || notoHas(cp)));
       if (missing.length) await ensureTier(index + 1, missing);
     }
 

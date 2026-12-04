@@ -24,6 +24,7 @@
 import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import fontkit from '@pdf-lib/fontkit';
 import { build, transform } from 'esbuild';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -39,9 +40,21 @@ const version = pyproject.match(/^version\s*=\s*"([^"]+)"/m)[1];
 await rm(out, { recursive: true, force: true });
 await mkdir(out, { recursive: true });
 
+// The characters the Noto Sans fallback has (Regular and Bold alike), as
+// [first, last] ranges, so the editor fetches it only for text it can draw.
+const notoFont = (dir, file) => readFile(path.join(nodeModule('@expo-google-fonts/noto-sans'), dir, file));
+const notoSets = (await Promise.all([notoFont('400Regular', 'NotoSans_400Regular.ttf'), notoFont('700Bold', 'NotoSans_700Bold.ttf')])).map((buf) => new Set(fontkit.create(buf).characterSet));
+const notoRanges = [];
+for (const cp of [...notoSets[0]].filter((c) => notoSets[1].has(c)).sort((x, y) => x - y)) {
+  const last = notoRanges.at(-1);
+  if (last && last[1] === cp - 1) last[1] = cp;
+  else notoRanges.push([cp, cp]);
+}
+
 // Our code and everything it imports, as ES modules, so the export-only
 // fontkit can be a chunk that loads on first use.
 const { metafile } = await build({
+  define: { __NOTO_RANGES__: JSON.stringify(notoRanges) },
   absWorkingDir: here,
   entryPoints: { editor: path.join(here, 'src', 'main.js') },
   outdir: out,

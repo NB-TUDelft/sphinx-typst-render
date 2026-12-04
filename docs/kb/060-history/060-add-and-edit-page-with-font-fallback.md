@@ -11,7 +11,8 @@ summary: >-
 
 **Why.** Replaced separate Image/Text page buttons with one unified **Add page**
 / **Edit page** composer supporting tables, lazy Noto Sans font fallback for
-mathematical/Extended-Latin glyphs without bundling oversized CJK fonts,
+subscripts, Extended Latin, polytonic Greek and Cyrillic (math signs such as
+≈ √ ∞ come from Liberation Sans; Noto lacks them) without CJK fonts,
 atomic in-place page editing with 30 s Undo, and a durable versioned
 `LogbookPageLayout` (`v: 2`) so older pages never break across releases.
 
@@ -51,7 +52,9 @@ atomic in-place page editing with 30 s Undo, and a durable versioned
   `editor/src/export.js`:
   - Lazy `@expo-google-fonts/noto-sans` WOFF/TTF slices (Regular + Bold; CJK
     dropped per maintainer decision) loaded only when Liberation Sans lacks a
-    glyph; `1`-line and `2`-line `DoNotScroll` auto-stop with live hints and no
+    glyph that Noto has: `build.mjs` passes Noto's character ranges in as
+    `__NOTO_RANGES__`, so Chinese text, say, fetches nothing (maintainer's
+    option B; subsetting Noto, option C, was declined); `1`-line and `2`-line `DoNotScroll` auto-stop with live hints and no
     spurious export overflow prompt.
 - `tests/test_editor_layout.py`, `tests/fixtures/added-page-v1.1.{3,4,5}.pdf`,
   `tools/editor_test.py`, and `docs/kb/020-rules/040-page-layout-format-contract.md`:

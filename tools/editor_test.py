@@ -533,6 +533,17 @@ def check_editing_flows(pg, cov, record):
     downloading an editable copy, and restoring saved work after a reload."""
     # A text page goes at the end and is shown; a page the student added can be deleted
     # even after typing non-WinAnsi characters (dropPageField handles missing /AP/N).
+    # Noto Sans (~630 KB) is fetched only for characters it can draw: not for
+    # Chinese, which it lacks, but for the subscript in the heading below.
+    noto_requests = []
+    pg.on("request", lambda r: noto_requests.append(r.url) if "NotoSans" in r.url else None)
+    pg.wait_for_function("() => document.querySelector('[name=\"name\"]')?.dataset.lbHint === '1'", timeout=15000)
+    before_cjk = pg.input_value('[name="name"]')
+    pg.fill('[name="name"]', "中文")
+    pg.wait_for_timeout(500)
+    cjk_fetched = len(noto_requests)
+    pg.fill('[name="name"]', before_cjk)
+
     pages = pg.evaluate(PAGE_COUNT_JS)
     pg.click("#lbAddPage")
     pg.click("#lbTabText")
@@ -554,6 +565,11 @@ def check_editing_flows(pg, cov, record):
         "22a_heading_keeps_font_characters",
         "Text for: Exercise 1 › 1.1 Probe – α ₀ ệ" in heading,
         repr(heading),
+    )
+    record(
+        "22b_noto_only_for_characters_it_has",
+        cjk_fetched == 0 and len(noto_requests) > 0,
+        f"Noto requests: after Chinese {cjk_fetched}, after the subscript {len(noto_requests)}",
     )
     pg.wait_for_selector(f'.page[data-page-number="{pages + 1}"] .annotationLayer textarea', state="attached")
     added_txt_field = pg.evaluate(
