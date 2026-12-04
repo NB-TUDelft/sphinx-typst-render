@@ -179,18 +179,36 @@ function syncTableArrays(t) {
   }
 }
 
+// Shows the page with a grid the pointer or keyboard is on, before it is
+// chosen; the dialog's state keeps the chosen grid.
+function previewImageGrid(ctx, cols, rows) {
+  const img = ctx.s.image;
+  const chosen = [img.cols, img.rows];
+  img.cols = cols;
+  img.rows = rows;
+  try {
+    renderPreview(ctx);
+  } finally {
+    [img.cols, img.rows] = chosen;
+  }
+  const trying = cols !== chosen[0] || rows !== chosen[1];
+  ctx.pgEl.classList.toggle('lb-ap-trying', trying);
+  if (trying) ctx.capEl.textContent = `Preview · ${cols} × ${rows}, click to choose`;
+}
+
 function buildImageControls(ctx) {
   const img = ctx.s.image;
   const maxRows = Math.max(img.rows, maxImageRows(imageOpts(ctx)));
   const label = $('span', { class: 'lb-ap-gl', id: 'lbImageGridLabel', 'aria-live': 'polite' });
   const grid = $('div', { class: 'lb-ap-grid', id: 'lbAddImageGrid', role: 'grid', 'aria-label': 'Images on the page' });
-  const show = (cols, rows) => {
+  const show = (cols, rows, live = false) => {
     for (const cell of grid.children) {
       cell.classList.toggle('lb-on', +cell.dataset.c <= cols && +cell.dataset.r <= rows);
       cell.classList.toggle('lb-chosen', +cell.dataset.c === img.cols && +cell.dataset.r === img.rows);
     }
     const n = cols * rows;
     label.textContent = `${cols} × ${rows}: ${n} image${n > 1 ? 's' : ''}`;
+    if (live) previewImageGrid(ctx, cols, rows);
   };
   for (let r = 1; r <= IMAGE_RMAX; r++) {
     for (let c = 1; c <= IMAGE_CMAX; c++) {
@@ -209,13 +227,13 @@ function buildImageControls(ctx) {
         },
       });
       if (r <= maxRows) {
-        cell.addEventListener('mouseenter', () => show(c, r));
-        cell.addEventListener('focus', () => show(c, r));
+        cell.addEventListener('mouseenter', () => show(c, r, true));
+        cell.addEventListener('focus', () => show(c, r, true));
       }
       grid.append(cell);
     }
   }
-  grid.addEventListener('mouseleave', () => show(img.cols, img.rows));
+  grid.addEventListener('mouseleave', () => show(img.cols, img.rows, true));
   show(img.cols, img.rows);
   const notesCheck = $('input', { id: 'lbImageNotes', type: 'checkbox' });
   notesCheck.checked = img.notes;
@@ -555,6 +573,7 @@ function renderPreview(ctx) {
   const { width: W, height: H, heading, blocks } = layout;
   ctx.tablePos = [];
   ctx.pgEl.replaceChildren();
+  ctx.pgEl.classList.remove('lb-ap-trying');
   ctx.pgEl.style.aspectRatio = `${W} / ${H}`;
   // The preview's type sizes are set for an A4-wide page; scale them to this one.
   ctx.pgEl.style.setProperty('--lb-ap-k', String(A4.width / W));
@@ -604,6 +623,9 @@ function renderAll(ctx, focusSel = null) {
   ctx.titleEl.textContent = ctx.checking ? 'Check your table page' : ctx.isEdit ? `Edit page ${ctx.pageNumber}` : 'Add a page';
   ctx.exWrap.hidden = ctx.checking;
   ctx.tabsEl.hidden = ctx.checking;
+  ctx.dlg?.classList.toggle('lb-ap-checking', ctx.checking);
+  ctx.chkHead.hidden = !ctx.checking;
+  ctx.chkBar.hidden = !ctx.checking;
   for (const b of ctx.tabsEl.children) b.classList.toggle('lb-on', b.dataset.k === ctx.s.kind);
 
   ctx.renderControlsOnly();
@@ -611,7 +633,8 @@ function renderAll(ctx, focusSel = null) {
 
   const okLabel = ctx.isEdit ? 'Save changes' : 'Add page';
   if (ctx.checking) {
-    ctx.ftEl.replaceChildren(
+    ctx.ftEl.replaceChildren();
+    ctx.chkBar.replaceChildren(
       $(
         'button',
         {
@@ -623,7 +646,7 @@ function renderAll(ctx, focusSel = null) {
             ctx.render('#lbAddPageOk');
           },
         },
-        'Back',
+        'Go back',
       ),
       $(
         'button',
@@ -633,10 +656,11 @@ function renderAll(ctx, focusSel = null) {
           id: 'lbAddPageConfirm',
           onclick: () => void ctx.submit(),
         },
-        okLabel,
+        ctx.isEdit ? 'Apply changes' : 'Insert page',
       ),
     );
   } else {
+    ctx.chkBar.replaceChildren();
     ctx.ftEl.replaceChildren(
       $('button', { type: 'button', class: 'lb-btn', id: 'lbAddPageCancel', onclick: () => ctx.close(null) }, 'Cancel'),
       $(
@@ -654,7 +678,7 @@ function renderAll(ctx, focusSel = null) {
             }
           },
         },
-        okLabel,
+        ctx.s.kind === 'table' ? 'Continue' : okLabel,
       ),
     );
   }
@@ -791,7 +815,16 @@ export function askAddPage({ preselect, initial = null, pageNumber = null, check
     });
 
     const leftPane = $('div', { class: 'lb-ap-left' }, titleEl, exWrap, tabsEl, ctlEl, $('div', { class: 'lb-ap-sp' }), ftEl);
-    const rightPane = $('div', { class: 'lb-ap-right' }, pgEl, capEl);
+    // The check step hides the controls and puts the page in the middle,
+    // with this heading above it and the Go back / confirm bar below it.
+    ctx.chkHead = $(
+      'div',
+      { class: 'lb-ap-chkhd', hidden: '' },
+      $('h2', {}, ctx.isEdit ? `Check page ${pageNumber} before applying` : 'Check the new page before inserting'),
+      $('p', {}, 'This is how the page will look. Fixed headings and labels stay as printed text; empty boxes stay fillable for the student.'),
+    );
+    ctx.chkBar = $('div', { class: 'lb-ap-chkbar', hidden: '' });
+    const rightPane = $('div', { class: 'lb-ap-right' }, ctx.chkHead, pgEl, capEl, ctx.chkBar);
     const dlg = $('div', { class: 'lb-modal lb-ap-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': isEdit ? 'Edit page' : 'Add a page' }, leftPane, rightPane);
     ctx.dlg = dlg;
     const overlay = $(

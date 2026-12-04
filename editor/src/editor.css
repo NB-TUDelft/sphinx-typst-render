@@ -1217,6 +1217,64 @@ body.lb-side-open #lbSide {
 	font-size: 12px;
 	color: var(--lb-muted);
 }
+/* A grid the pointer is on but not yet chosen. */
+.lb-ap-pg.lb-ap-trying {
+	outline: 2px dashed var(--lb-accent);
+	outline-offset: 4px;
+}
+/* Check step: controls hidden, the page in the middle, a bar below it. */
+.lb-ap-modal.lb-ap-checking .lb-ap-left {
+	display: none;
+}
+.lb-ap-modal.lb-ap-checking .lb-ap-right {
+	justify-content: flex-start;
+	padding: 18px 18px 0;
+	animation: lb-ap-in 0.18s ease-out;
+}
+.lb-ap-modal.lb-ap-checking .lb-ap-pg {
+	height: auto;
+	flex: 1 1 0;
+	min-height: 0;
+	max-height: 640px;
+}
+.lb-ap-chkhd {
+	text-align: center;
+	margin-bottom: 12px;
+	max-width: 560px;
+}
+.lb-ap-chkhd h2 {
+	margin: 0 0 4px;
+	font-size: 18px;
+}
+.lb-ap-chkhd p {
+	margin: 0;
+	font-size: 13px;
+	color: var(--lb-muted);
+}
+.lb-ap-chkbar {
+	align-self: stretch;
+	display: flex;
+	justify-content: center;
+	gap: 10px;
+	margin: 12px -18px 0;
+	padding: 12px 18px;
+	border-top: 1px solid var(--lb-line);
+	background: oklch(100% 0 none);
+}
+.lb-ap-chkhd[hidden],
+.lb-ap-chkbar[hidden] {
+	display: none;
+}
+@keyframes lb-ap-in {
+	from {
+		opacity: 0.4;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.lb-ap-modal.lb-ap-checking .lb-ap-right {
+		animation: none;
+	}
+}
 .lb-ap-hd {
 	position: absolute;
 	font-size: calc(2.02cqw * var(--lb-ap-k, 1));
