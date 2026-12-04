@@ -26,6 +26,8 @@ const JITTER_MS = 15 * 1000;
 const VISIBILITY_COOLDOWN_MS = 60 * 1000;
 export const IDLE_MS = 30 * 1000;
 export const HIDDEN_IDLE_MS = 5 * 1000;
+const BUSY_RETRY_MS = 2000;
+const OFFER_RETRY_MS = 500;
 
 const PLACE = 'typst-editor:place:';
 const UPDATED = 'typst-editor:updated';
@@ -43,7 +45,10 @@ const session = {
   set: (k, v) => {
     try {
       sessionStorage.setItem(k, v);
-    } catch {}
+      return sessionStorage.getItem(k) === String(v);
+    } catch {
+      return false;
+    }
   },
   del: (k) => {
     try {
@@ -110,6 +115,7 @@ let lastActivity = Date.now();
 let hiddenAt = document.hidden ? Date.now() : 0;
 let pollTimer = null;
 let reloadTimer = null;
+let offerTimer = null;
 let reloading = null;
 const timing = { idleMs: IDLE_MS, hiddenMs: HIDDEN_IDLE_MS };
 
@@ -133,7 +139,8 @@ export async function checkForUpdate(opts = {}) {
   newer = served;
   clearTimeout(pollTimer);
   pollTimer = null;
-  await offerUpdate();
+  if (!deferred) await offerUpdate();
+  else schedulePoll();
   return served;
 }
 
@@ -151,23 +158,32 @@ function canAutoReload() {
   return idleElapsed(Date.now());
 }
 
-function scheduleAutoReload() {
+function scheduleAutoReload(minWaitMs = 0) {
   clearTimeout(reloadTimer);
   reloadTimer = null;
   if (!newer || deferred || !state.ready || session.get(TRIED) === newer) return;
   const now = Date.now();
   if (document.hidden && !hiddenAt) hiddenAt = now;
-  const wait = document.hidden ? Math.max(0, timing.hiddenMs - (now - Math.max(lastActivity, hiddenAt))) : Math.max(0, timing.idleMs - (now - lastActivity));
+  const idleWait = document.hidden ? Math.max(0, timing.hiddenMs - (now - Math.max(lastActivity, hiddenAt))) : Math.max(0, timing.idleMs - (now - lastActivity));
+  const wait = Math.max(minWaitMs, idleWait);
   reloadTimer = setTimeout(() => {
     void reloadIfSaved(true);
   }, wait);
 }
 
-// Shows the Reload bar and schedules the idle auto-reload when not deferred.
+// Shows the Reload bar (when visible) and schedules the idle auto-reload when not deferred.
 async function offerUpdate() {
-  if (!state.ready || state.busy || state.reopening) return;
-  showUpdateBar();
-  scheduleAutoReload();
+  clearTimeout(offerTimer);
+  offerTimer = null;
+  if (!newer) return;
+  if (!state.ready || state.busy || state.reopening) {
+    offerTimer = setTimeout(() => {
+      void offerUpdate();
+    }, OFFER_RETRY_MS);
+    return;
+  }
+  if (!document.hidden) showUpdateBar();
+  if (!deferred) scheduleAutoReload();
 }
 
 // Reloads into the new release once the work is saved. Without a save, nothing
@@ -186,16 +202,19 @@ async function reloadIfSaved(byItself) {
 
 async function doReload(byItself) {
   if (byItself && !canAutoReload()) {
-    if (newer && !deferred) scheduleAutoReload();
+    if (newer && !deferred) scheduleAutoReload(BUSY_RETRY_MS);
     return false;
   }
   if (state.otherTab || !(await saveNow())) return false;
   if (byItself && !canAutoReload()) {
-    if (newer && !deferred) scheduleAutoReload();
+    if (newer && !deferred) scheduleAutoReload(BUSY_RETRY_MS);
     return false;
   }
   keepPlace();
-  session.set(TRIED, newer);
+  if (!session.set(TRIED, newer) && byItself) {
+    session.del(TRIED);
+    return false;
+  }
   session.set(UPDATED, newer);
   location.reload();
   return true;
@@ -214,11 +233,13 @@ function waitWhileBusy() {
 }
 
 // Saves the work now, waiting a little for a save or page change already
-// running, flushing any active drawing, and reporting whether it is saved.
+// running, committing any active field or drawing, and reporting whether it is saved.
 async function saveNow() {
   await waitWhileBusy();
+  const active = document.activeElement;
+  if (active?.closest?.('.annotationLayer')) active.blur?.();
   app().pdfViewer._layerProperties?.annotationEditorUIManager?.endCurrentEditing?.();
-  await autosaveNow();
+  await autosaveNow(false, { force: true });
   return workIsSaved();
 }
 
@@ -264,6 +285,7 @@ function showUpdateBar() {
           clearTimeout(reloadTimer);
           reloadTimer = null;
           bar.remove();
+          schedulePoll();
         },
       },
       '×',
@@ -277,7 +299,7 @@ const nextPollDelay = () => CHECK_MS + Math.round((Math.random() * 2 - 1) * JITT
 function schedulePoll() {
   clearTimeout(pollTimer);
   pollTimer = null;
-  if (newer) return;
+  if (newer && !deferred) return;
   pollTimer = setTimeout(() => {
     checkForUpdate().catch((err) => console.warn('[typst-editor] update check', err));
     schedulePoll();
@@ -287,7 +309,7 @@ function schedulePoll() {
 function onActivity(e) {
   if (e.target?.closest?.('#lbUpdate')) return;
   lastActivity = Date.now();
-  if (newer && !deferred && !document.hidden) scheduleAutoReload();
+  if (newer && !deferred && !document.hidden) void offerUpdate();
 }
 
 function onVisibilityChange() {
@@ -297,8 +319,8 @@ function onVisibilityChange() {
     return;
   }
   hiddenAt = 0;
-  if (newer) {
-    if (!deferred) void offerUpdate();
+  if (newer && !deferred) {
+    void offerUpdate();
     return;
   }
   if (Date.now() - lastCheck >= VISIBILITY_COOLDOWN_MS) {
@@ -308,7 +330,8 @@ function onVisibilityChange() {
 
 // Checks when the tab is shown again (with cooldown) and every ~3 minutes.
 export function watchForUpdates() {
-  for (const ev of ['input', 'keydown', 'pointerdown']) document.addEventListener(ev, onActivity, true);
+  for (const ev of ['input', 'keydown', 'pointerdown', 'scroll']) document.addEventListener(ev, onActivity, true);
+  document.addEventListener('wheel', onActivity, { capture: true, passive: true });
   document.addEventListener('visibilitychange', onVisibilityChange);
   schedulePoll();
 }

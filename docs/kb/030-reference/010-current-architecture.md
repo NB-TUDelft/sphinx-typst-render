@@ -39,8 +39,11 @@ The package is `src/sphinx_typst_render/`, built with `uv_build`.
 - `fonts/`: Maple Mono, bundled.
 
 `editor/src/` holds the editor's modules: `main.js` starts it, `viewer.js`
-assembles pdf.js's viewer components, and the rest add the editing
-(`README.md`, "Developing the editor").
+assembles pdf.js's viewer components, `layout.js` computes pure A4 geometry for
+added pages, `add_page.js` runs the two-pane Add/Edit page picker with live
+preview, and the rest add the editing, font fallback chains (`text.js`, using
+bundled Noto Sans and Noto Sans CJK fonts copied into `_editor/fonts/`),
+autosave and live updates (`README.md`, "Developing the editor").
 
 Tests: `tests/` runs under pytest, with real Sphinx builds in process;
 `tests/test_kb.py` checks this knowledge base's index. `tools/editor_test.py`

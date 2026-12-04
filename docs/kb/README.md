@@ -52,7 +52,7 @@ this document" under Rules holds those rules.
 
 **Ongoing work**: what is in progress, in the order to take it up.
 
-- [Work order](040-ongoing-work/010-work-order.md) (*always read*) — The work order: one "Add page" button with a picker of page kinds and templates (`2026-12-01`, being designed); in `editor/biome.json`, add `coverage.mjs` and the download menu's script to Biome's files and drop the HTML `tabindex` exemption (the maintainer's, behind a local hook).
+- [Work order](040-ongoing-work/010-work-order.md) (*always read*) — The work order: all items from the current milestone are complete; new tasks go here as they are agreed.
 
 **Future work**: recorded directions nobody has started.
 
@@ -66,5 +66,6 @@ this document" under Rules holds those rules.
 - [Formatting, live hints and the coverage sum (`2026-11-22`)](060-history/030-formatting-hints-and-the-coverage-sum.md) — Record (`2026-11-22`): the broken console script dropped; the JavaScript formatted with Biome and the Python with Ruff; browser-test checks 22 to 30, which found live hints missing on every reopened export (fixed); c8's wrong sum of coverage snapshots replaced by one in `coverage.mjs`; the SonarQube gate `OK` again at 89.0% coverage on new code.
 - [Restoring saved work by itself (`2026-12-01`)](060-history/040-restoring-saved-work-by-itself.md) — Record (`2026-12-01`): saved work now comes back by itself when a document opens, since students skipped the restore button and lost what they typed next; the bar says so and offers an older save, Import PDF (asking to export first when there is work) and Start fresh, and closes with a small x; an import wins over the browser's save, which is kept as an older one; Dependabot added for the editor's pinned npm dependencies.
 - [Updating an open editor (`2026-12-03`)](060-history/050-updating-an-open-editor.md) — Record (`2026-12-03`): an open editor moves to a newly deployed release by itself (version.json beside the bundle, checked with no-cache about every 3 minutes and on tab focus; saves first and reloads after 30 s idle when visible or 5 s while hidden, once per release, with a Reload bar that × defers), and every reload comes back to the same page, zoom and scroll.
+- [Add page, Edit page, table composer and font fallback (`2026-12-03`)](060-history/060-add-and-edit-page-with-font-fallback.md) — Record (`2026-12-03`): replaced the separate Image/Text page buttons with one Add page composer (`layout.js`, `add_page.js`), added atomic in-place Edit page with a 30 s Undo bar, R1/R2 multi-column auto-proportioned tables with Check step and DoNotScroll 2-line cap, lazy Noto Sans + Noto Sans CJK font fallback, safe `dropPageField()`, and Biome cleanup.
 
 <!-- kb-index:end -->

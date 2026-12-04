@@ -25,7 +25,7 @@ import { askOverflow } from './dialogs.js';
 import { documentBytes, exerciseAt } from './document.js';
 import { app, KEY, state } from './state.js';
 import { setSaveBadge } from './status.js';
-import { boxOf, daSize, drawFieldText, fitSize, fitsAt, LEAD, loadFieldFont, loadFontkit, splitPoint, startSize, wrapLines } from './text.js';
+import { boxOf, createFontResolver, daSize, drawFieldText, drawRuns, fitSize, fitsAt, LEAD, splitPoint, startSize, wrapLines } from './text.js';
 import { nowIso, toast } from './util.js';
 
 // Prefix of the invisible labels around every answer, e.g. [[FORM:field ...]].
@@ -79,6 +79,7 @@ export async function flattenedBytes(decide = askOverflow) {
   const ownPages = x.pl.getPageCount();
   parkLayers(x);
   for (const [pageIndex, page] of x.pl.getPages().entries()) flattenPage(x, page, pageIndex);
+  await x.regular.ensureFor(x.texts.map((t) => `${t.value}\n${t.label}`).join('\n'));
   // Answers that do not fit their (fixed) box: ask once, then move or shrink.
   const over = overflowing(x);
   const choice = over.length ? await decide(over) : {};
@@ -88,43 +89,57 @@ export async function flattenedBytes(decide = askOverflow) {
   return finish(x, ownPages);
 }
 
-// What one export works with: the document, its font, the labels, and the
+// What one export works with: the document, its font chain, the labels, and the
 // record of what was found (`exact`, written verbatim into the Info dict).
 async function exportContext(a) {
-  const fontBytes = await loadFieldFont();
   const pl = await PDFDocument.load(await documentBytes(a.pdfDocument), { updateMetadata: false });
-  pl.registerFontkit(await loadFontkit());
-  const font = await pl.embedFont(fontBytes, { subset: true });
-  const charset = new Set(font.getCharacterSet());
+  const resolver = createFontResolver(pl);
+  const regular = resolver.chain('regular');
+  const metaText = [...state.pageInfo.map((p) => p?.exercise || ''), ...Object.values(state.images).map((m) => `${m?.exercise || ''} ${m?.original_filename || ''}`)].join(' ');
+  await regular.ensureFor(metaText);
+  const font = regular.primaryFont();
   const ctx = pl.context;
   const acro = pl.catalog.lookup(N('AcroForm'));
-  const safe = (s) => [...String(s).replace(/[\r\n]+/g, ' ')].map((c) => (charset.has(c.codePointAt(0)) ? c : '?')).join('');
+  const pageFontKeys = new WeakMap();
+  const fontKey = (page, f = font) => {
+    let byFont = pageFontKeys.get(page);
+    if (!byFont) {
+      byFont = new Map();
+      pageFontKeys.set(page, byFont);
+    }
+    if (!byFont.has(f)) byFont.set(f, page.node.newFontDictionary(f.name, f.ref));
+    return byFont.get(f);
+  };
   return {
     pl,
     ctx,
     font,
-    charset,
+    regular,
     daDefault: acro instanceof PDFDict && acro.lookup(N('DA')),
     exact: { pages: [], fields: {}, checks: {}, images: {}, overflow: {} },
     texts: [], // drawn after all pages, once overflow is decided
     loose: 0, // images dragged onto pages so far
     nums: (arr) => (arr instanceof PDFArray ? arr.asArray().map((v) => ctx.lookup(v).asNumber()) : null),
-    fontKey: (n) => n.node.newFontDictionary(font.name, font.ref),
-    safe,
+    fontKey,
+    safe: (s) => regular.sanitize(String(s).replace(/[\r\n]+/g, ' ')),
     // Invisible labels: text in render mode 3 (not painted), which text
     // extraction (pypdf, pdfplumber, PyMuPDF, pdftotext) still returns. Every
     // answer is wrapped as [[P:field name="…"]] value [[/P:field]], P being
     // config.labelPrefix.
-    label: (page, key, str, lx, ly) =>
-      page.pushOperators(
-        beginText(),
-        setFontAndSize(key, 4),
-        setTextRenderingMode(TextRenderingMode.Invisible),
-        setTextMatrix(1, 0, 0, 1, lx, ly),
-        showText(font.encodeText(safe(str))),
-        setTextRenderingMode(TextRenderingMode.Fill),
-        endText(),
-      ), // Tr is text state and survives ET: reset or the answers drawn next are invisible too
+    label: (page, key, str, lx, ly) => {
+      const clean = String(str).replace(/[\r\n]+/g, ' ');
+      const runs = regular.splitRuns(clean);
+      const ops = [beginText(), setTextRenderingMode(TextRenderingMode.Invisible), setTextMatrix(1, 0, 0, 1, lx, ly)];
+      if (!runs.length) {
+        ops.push(setFontAndSize(key, 4), showText(font.encodeText('')));
+      } else {
+        for (const run of runs) {
+          ops.push(setFontAndSize(run.font === font ? key : fontKey(page, run.font), 4), showText(run.font.encodeText(run.text)));
+        }
+      }
+      ops.push(setTextRenderingMode(TextRenderingMode.Fill), endText());
+      page.pushOperators(...ops);
+    }, // Tr is text state and survives ET: reset or the answers drawn next are invisible too
   };
 }
 
@@ -148,7 +163,7 @@ function flattenPage(x, page, pageIndex) {
   const info = state.pageInfo[pageIndex] || {};
   const kind = info.added ? info.kind : 'template';
   x.label(page, key, `[[${P}:page n="${pageIndex + 1}"${attr('kind', kind)}${attr('exercise', info.exercise)}]]`, 2, PH - 6);
-  x.exact.pages.push({ n: pageIndex + 1, kind, exercise: info.exercise || null });
+  x.exact.pages.push({ n: pageIndex + 1, kind, exercise: info.exercise || null, ...(info.layout ? { layout: info.layout } : {}) });
   const annots = page.node.lookup(N('Annots'));
   const list = annots instanceof PDFArray ? annots : x.ctx.obj([]);
   const here = { page, key, pageIndex, keep: [], ops: [], labels: [] };
@@ -293,21 +308,20 @@ function paintAppearance(x, here, d) {
 }
 
 // Multi-line answers that do not fit their box, with where the cut falls and
-// the size they would fit at.
-function overflowing({ texts, font, charset }) {
-  const clean = (v) => [...v.replace(/\r\n?/g, '\n')].map((c) => (c === '\n' || charset.has(c.codePointAt(0)) ? c : '?')).join('');
+// the size they would fit at. Boxes with DoNotScroll (bit 24) never overflow.
+function overflowing({ texts, regular }) {
   const over = [];
   for (const t of texts) {
-    if (!(t.ff & 4096) || !t.value.trim()) continue;
+    if (!(t.ff & 4096) || t.ff & (1 << 23) || !t.value.trim()) continue;
     const b = boxOf(t.rect),
-      txt = clean(t.value),
+      txt = regular.sanitize(t.value),
       start = startSize(t.ff, daSize(t.da), b.h);
-    if (fitsAt(font, txt, true, b.w, b.h, start)) continue;
+    if (fitsAt(regular, txt, true, b.w, b.h, start)) continue;
     // Same rule as the live view: at the box's own size, the part that does not
     // fit (the yellow part) moves. Shrinking is the student's choice, offered
     // when the whole answer fits at MIN_PT or larger.
-    const shrinkTo = fitSize(font, txt, true, b.w, b.h, start);
-    const cut = splitPoint(font, txt, b.w, b.h, start, 1);
+    const shrinkTo = fitSize(regular, txt, true, b.w, b.h, start);
+    const cut = splitPoint(regular, txt, b.w, b.h, start, 1);
     Object.assign(t, { txt, cut });
     over.push({ name: t.name, label: t.label, page: t.pageNo, extra: txt.length - cut, shrinkTo, t });
   }
@@ -334,7 +348,7 @@ function settleOverflow(x, o, picked = 'overflow') {
 
 // The moved text on pages of its own, under a heading that says where it came from.
 function writeOverflowPages(x, o, c, moved) {
-  const { pl, font, label } = x;
+  const { pl, regular, label } = x;
   const { width: PW, height: PH } = pl.getPage(0).getSize();
   const pages = [];
   let pg, key, y;
@@ -348,26 +362,25 @@ function writeOverflowPages(x, o, c, moved) {
     y = PH - MARGIN;
   };
   newPage();
-  const headLines = wrapLines(x.safe(`Continued from: ${o.label} (page ${o.page})`), font, 14, PW - 2 * MARGIN);
+  const headLines = wrapLines(x.safe(`Continued from: ${o.label} (page ${o.page})`), regular, 14, PW - 2 * MARGIN);
   headLines.forEach((ln, i) => {
-    if (ln) pg.drawText(ln, { x: MARGIN, y: y - 14 - i * 18, size: 14, font });
+    if (ln) drawRuns(pg, regular, ln, { x: MARGIN, y: y - 14 - i * 18, size: 14 });
   });
   y -= 16 + headLines.length * 18;
-  pg.drawText(c === 'all' ? 'The whole answer was moved here because it did not fit its box.' : 'The end of this answer was moved here because it did not fit its box.', {
+  drawRuns(pg, regular, c === 'all' ? 'The whole answer was moved here because it did not fit its box.' : 'The end of this answer was moved here because it did not fit its box.', {
     x: MARGIN,
     y,
     size: 9,
-    font,
     color: GREY,
   });
   y -= 24;
   label(pg, key, `[[${P}:overflow name="${o.name}"]]`, MARGIN, y + BODY);
-  for (const line of wrapLines(moved, font, BODY, PW - 2 * MARGIN)) {
+  for (const line of wrapLines(moved, regular, BODY, PW - 2 * MARGIN)) {
     if (y < MARGIN) {
       newPage();
       y -= BODY;
     }
-    if (line) pg.drawText(line, { x: MARGIN, y, size: BODY, font });
+    if (line) drawRuns(pg, regular, line, { x: MARGIN, y, size: BODY });
     y -= BODY * LEAD;
   }
   label(pg, key, `[[/${P}:overflow]]`, MARGIN, Math.max(4, y));
@@ -375,11 +388,11 @@ function writeOverflowPages(x, o, c, moved) {
 }
 
 // Every text field's answer, between its labels.
-function drawAnswers({ texts, font, charset, label }) {
+function drawAnswers({ texts, regular, label }) {
   for (const t of texts) {
     const { x1, x2, y1, y2 } = boxOf(t.rect);
     label(t.page, t.key, `[[${P}:field name="${t.name}"]]`, x1, y2 - 4);
-    if (t.value.trim() || t.opts?.ref) drawFieldText(t.page, font, charset, t, t.opts || {});
+    if (t.value.trim() || t.opts?.ref) drawFieldText(t.page, regular, t, t.opts || {});
     label(t.page, t.key, `[[/${P}:field]]`, x2 - 20, y1 + 1);
   }
 }

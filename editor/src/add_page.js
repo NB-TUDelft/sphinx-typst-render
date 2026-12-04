@@ -1,0 +1,566 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Two-pane Add/Edit page dialog with live to-scale preview from layout.js.
+import { askConfirm, exerciseSelect } from './dialogs.js';
+import {
+  A4,
+  canAddTable,
+  computeColumnWidths,
+  defaultChoice,
+  defaultTable,
+  estimateHeadingLines,
+  IMAGE_CMAX,
+  IMAGE_RMAX,
+  layoutPage,
+  MARGIN,
+  maxRowsForTable,
+  normalizeChoice,
+  TABLE_CMAX,
+  TABLE_CMIN,
+  TEXT_MAX,
+} from './layout.js';
+import { $ } from './util.js';
+
+const CELL_TIP = 'Typed text becomes a fixed label on the page (leave blank for a fill-in box).';
+
+const svgIcon = (paths, cls = '') => {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 20 20');
+  s.setAttribute('aria-hidden', 'true');
+  if (cls) s.setAttribute('class', cls);
+  s.innerHTML = paths;
+  return s;
+};
+
+const STROKE = 'fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"';
+const TAB_ICONS = {
+  image: `<path ${STROKE} d="M5 2.8h6.5l3.5 3.5v10.9H5z"/><path ${STROKE} d="M6.8 15l2.4-2.6 1.8 1.7 1.3-1.2 1.4 1.5"/><circle cx="8.6" cy="9.4" r="1" fill="currentColor"/>`,
+  text: `<path ${STROKE} d="M5 2.8h6.5l3.5 3.5v10.9H5z"/><path ${STROKE} d="M10 9v5M7.5 11.5h5"/>`,
+  table: `<path ${STROKE} d="M5 2.8h6.5l3.5 3.5v10.9H5z"/><path ${STROKE} stroke-width="1.1" d="M7.4 8.8h5.2v6.2H7.4zM7.4 10.9h5.2M7.4 12.95h5.2M10 8.8v6.2"/>`,
+};
+
+const pct = (v, total) => `${(v / total) * 100}%`;
+
+function posStyle(rect, W, H) {
+  return {
+    left: pct(rect.x, W),
+    top: pct(H - (rect.y + rect.h), H),
+    width: pct(rect.w, W),
+    height: pct(rect.h, H),
+  };
+}
+
+function stepper(label, id, value, lo, hi, onStep) {
+  const minus = $('button', { type: 'button', id: `${id}Minus`, 'aria-label': `Fewer ${label.toLowerCase()}`, onclick: () => onStep(-1) }, '−');
+  const plus = $('button', { type: 'button', id: `${id}Plus`, 'aria-label': `More ${label.toLowerCase()}`, onclick: () => onStep(1) }, '+');
+  minus.disabled = value <= lo;
+  plus.disabled = value >= hi;
+  return $('div', { class: 'lb-ap-row' }, $('span', {}, label), $('span', { class: 'lb-ap-st' }, minus, $('span', { id: `${id}Val` }, String(value)), plus));
+}
+
+const headingOpts = (ctx) => ({ headingLines: estimateHeadingLines(ctx.s.kind, ctx.s.exercise) });
+
+function trimTablesToFit(ctx) {
+  const opts = headingOpts(ctx);
+  const tables = ctx.s.table.tables;
+  for (let i = 0; i < tables.length; i++) {
+    const cap = maxRowsForTable(tables, i, opts);
+    if (tables[i].rows > cap) tables[i].rows = Math.max(1, cap);
+  }
+}
+
+function syncTableArrays(t) {
+  while (t.headers.length < t.cols) t.headers.push('');
+  while (t.labels.length < t.rows) t.labels.push(Array(t.cols).fill(''));
+  for (const row of t.labels) {
+    while (row.length < t.cols) row.push('');
+  }
+}
+
+function buildImageControls(ctx) {
+  const img = ctx.s.image;
+  const label = $('span', { class: 'lb-ap-gl', id: 'lbImageGridLabel', 'aria-live': 'polite' });
+  const grid = $('div', { class: 'lb-ap-grid', id: 'lbAddImageGrid', role: 'grid', 'aria-label': 'Images on the page' });
+  const show = (cols, rows) => {
+    for (const cell of grid.children) {
+      cell.classList.toggle('lb-on', +cell.dataset.c <= cols && +cell.dataset.r <= rows);
+      cell.classList.toggle('lb-chosen', +cell.dataset.c === img.cols && +cell.dataset.r === img.rows);
+    }
+    const n = cols * rows;
+    label.textContent = `${cols} × ${rows}: ${n} image${n > 1 ? 's' : ''}`;
+  };
+  for (let r = 1; r <= IMAGE_RMAX; r++) {
+    for (let c = 1; c <= IMAGE_CMAX; c++) {
+      const cell = $('button', {
+        type: 'button',
+        class: 'lb-ap-gcell',
+        id: `lbGrid_${c}x${r}`,
+        'data-c': c,
+        'data-r': r,
+        'aria-label': `${c} across, ${r} down`,
+        onclick: () => {
+          img.cols = c;
+          img.rows = r;
+          ctx.render();
+        },
+      });
+      cell.addEventListener('mouseenter', () => show(c, r));
+      cell.addEventListener('focus', () => show(c, r));
+      grid.append(cell);
+    }
+  }
+  grid.addEventListener('mouseleave', () => show(img.cols, img.rows));
+  show(img.cols, img.rows);
+  const notesCheck = $('input', { id: 'lbImageNotes', type: 'checkbox' });
+  notesCheck.checked = img.notes;
+  notesCheck.addEventListener('change', () => {
+    img.notes = notesCheck.checked;
+    ctx.render();
+  });
+  return [
+    $('div', { class: 'lb-ap-sub' }, 'How many images on the page?'),
+    $('div', { class: 'lb-ap-gw' }, grid, label),
+    $('label', { class: 'lb-ap-ck' }, $('span', {}, 'Notes box underneath'), notesCheck),
+    $('p', { class: 'lb-ap-muted' }, img.notes ? 'Untick it and the images fill the page.' : 'The images fill the page.'),
+  ];
+}
+
+function buildTextControls(ctx) {
+  return [
+    stepper('Text boxes', 'lbTextCount', ctx.s.text.count, 1, TEXT_MAX, (d) => {
+      ctx.s.text.count = Math.max(1, Math.min(TEXT_MAX, ctx.s.text.count + d));
+      ctx.render();
+    }),
+    $('p', { class: 'lb-ap-muted' }, 'The boxes share the page equally.'),
+  ];
+}
+
+function buildTableControls(ctx) {
+  const tbl = ctx.s.table;
+  const tables = tbl.tables;
+  const t = tables[tbl.cur];
+  const tt = $('div', { class: `lb-ap-tt${tables.length >= 3 ? ' lb-full' : ''}` });
+  tables.forEach((_, i) => {
+    const nm = $(
+      'button',
+      {
+        type: 'button',
+        class: 'lb-ap-tnm',
+        id: `lbTableTab_${i}`,
+        onclick: () => {
+          tbl.cur = i;
+          ctx.render();
+        },
+      },
+      `Table ${i + 1}`,
+    );
+    const del =
+      tables.length > 1
+        ? $(
+            'button',
+            {
+              type: 'button',
+              class: 'lb-ap-tx',
+              id: `lbTableDel_${i}`,
+              title: `Remove table ${i + 1}`,
+              'aria-label': `Remove table ${i + 1}`,
+              onclick: () => {
+                tables.splice(i, 1);
+                if (tbl.cur > i || tbl.cur >= tables.length) tbl.cur = Math.max(0, tbl.cur - 1);
+                ctx.render();
+              },
+            },
+            '×',
+          )
+        : null;
+    tt.append($('div', { class: `lb-ap-tab${i === tbl.cur ? ' lb-on' : ''}` }, nm, del));
+  });
+  const opts = headingOpts(ctx);
+  if (tables.length < 3) {
+    const canAdd = canAddTable(tables, opts);
+    const addBtn = $(
+      'button',
+      {
+        type: 'button',
+        class: 'lb-ap-tadd',
+        id: 'lbTableAdd',
+        title: canAdd ? 'Add a table' : 'No room for another table',
+        'aria-label': 'Add a table',
+        onclick: () => {
+          if (!canAddTable(tables, headingOpts(ctx))) return;
+          const room = maxRowsForTable([...tables, defaultTable(1, 3)], tables.length, headingOpts(ctx));
+          tables.push(defaultTable(Math.min(4, Math.max(1, room)), 3));
+          tbl.cur = tables.length - 1;
+          ctx.render();
+        },
+      },
+      '+',
+    );
+    addBtn.disabled = !canAdd;
+    tt.append(addBtn);
+  }
+  const maxR = Math.max(1, maxRowsForTable(tables, tbl.cur, opts));
+  const largeCheck = $('input', { id: 'lbTableLarge', type: 'checkbox' });
+  largeCheck.checked = t.largeRows;
+  const probeLarge = tables.map((x, i) => (i === tbl.cur ? { ...x, rows: 1, largeRows: true } : x));
+  const largePossible = maxRowsForTable(probeLarge, tbl.cur, opts) >= 1;
+  largeCheck.disabled = !t.largeRows && !largePossible;
+  largeCheck.addEventListener('change', () => {
+    t.largeRows = largeCheck.checked;
+    trimTablesToFit(ctx);
+    syncTableArrays(t);
+    ctx.render();
+  });
+  return [
+    tt,
+    stepper('Columns', 'lbTableCols', t.cols, TABLE_CMIN, TABLE_CMAX, (d) => {
+      t.cols = Math.max(TABLE_CMIN, Math.min(TABLE_CMAX, t.cols + d));
+      syncTableArrays(t);
+      ctx.render();
+    }),
+    stepper('Rows to fill in', 'lbTableRows', t.rows, 1, Math.max(t.rows, maxR), (d) => {
+      t.rows = Math.max(1, Math.min(maxR, t.rows + d));
+      syncTableArrays(t);
+      ctx.render();
+    }),
+    $('label', { class: 'lb-ap-ck lb-ap-ck-stack' }, $('span', { class: 'lb-ap-ck-txt' }, $('span', {}, 'Large rows'), $('small', {}, 'Room for 2 lines in each row')), largeCheck),
+    $('p', { class: 'lb-ap-muted' }, 'Click any cell on the page to type a fixed heading or label. Leave any cell blank for a fill-in box. A text box fills the space below.'),
+  ];
+}
+
+function renderCellTip(ctx, cellEl) {
+  ctx.pgEl.querySelector('.lb-ap-tip')?.remove();
+  if (!cellEl || ctx.checking) return;
+  const tip = $('div', { class: 'lb-ap-tip', role: 'status' }, CELL_TIP);
+  const pgRect = ctx.pgEl.getBoundingClientRect();
+  const cRect = cellEl.getBoundingClientRect();
+  const left = Math.max(4, Math.min(pgRect.width - 170, cRect.left - pgRect.left));
+  const below = cRect.bottom - pgRect.top + 4;
+  const above = cRect.top - pgRect.top - 4;
+  tip.style.left = `${left}px`;
+  if (below + 34 <= pgRect.height) tip.style.top = `${below}px`;
+  else tip.style.bottom = `${Math.max(4, pgRect.height - above)}px`;
+  ctx.pgEl.append(tip);
+}
+
+function selectPreviewTable(ctx, ti) {
+  if (ctx.s.table.cur === ti) return;
+  ctx.s.table.cur = ti;
+  const tabs = ctx.ctlEl.querySelectorAll('.lb-ap-tab');
+  tabs.forEach((tab, idx) => {
+    tab.classList.toggle('lb-on', idx === ti);
+  });
+  ctx.pgEl.querySelectorAll('.lb-ap-sel, .lb-ap-tag').forEach((el) => {
+    el.remove();
+  });
+  const tbEl = ctx.pgEl.querySelector(`.lb-ap-tb[data-t="${ti}"]`);
+  if (tbEl) {
+    const sel = $('div', { class: 'lb-ap-sel' });
+    sel.style.left = tbEl.style.left;
+    sel.style.top = tbEl.style.top;
+    sel.style.width = tbEl.style.width;
+    sel.style.height = tbEl.style.height;
+    const tag = $('div', { class: 'lb-ap-tag' }, `Table ${ti + 1}`);
+    tag.style.top = tbEl.style.top;
+    tag.style.right = `${100 - Number.parseFloat(tbEl.style.left) - Number.parseFloat(tbEl.style.width)}%`;
+    ctx.pgEl.append(sel, tag);
+  }
+  ctx.renderControlsOnly();
+}
+
+function buildTablePreview(ctx, block, W, H) {
+  const ti = block.index;
+  const t = ctx.s.table.tables[ti];
+  const tb = $('div', {
+    class: `lb-ap-tb${ctx.checking ? ' lb-ap-check' : ''}`,
+    'data-t': ti,
+    ...(block.largeRows ? { 'data-big': '1' } : {}),
+  });
+  Object.assign(tb.style, posStyle(block, W, H), {
+    gridTemplateColumns: block.colWidths.map((w) => `${w}fr`).join(' '),
+    gridTemplateRows: block.rowHeights.map((h) => `${h}fr`).join(' '),
+  });
+
+  if (!ctx.checking && ti === ctx.s.table.cur) {
+    const sel = $('div', { class: 'lb-ap-sel' });
+    Object.assign(sel.style, posStyle(block, W, H));
+    const tag = $('div', { class: 'lb-ap-tag' }, `Table ${ti + 1}`);
+    tag.style.top = pct(H - (block.y + block.h), H);
+    tag.style.right = pct(W - (block.x + block.w), W);
+    ctx.pgEl.append(sel, tag);
+  }
+
+  if (!ctx.checking) {
+    tb.addEventListener('click', (e) => {
+      selectPreviewTable(ctx, ti);
+      if (!e.target.closest('.lb-ap-inp')) tb.querySelector('.lb-ap-inp')?.focus();
+    });
+  }
+
+  for (const cell of block.cells) {
+    const cellCls = `lb-ap-cell${cell.isHeader ? ' lb-ap-h' : ''}${cell.isLabel ? ' lb-ap-label' : ' lb-ap-blank'}`;
+    if (ctx.checking) {
+      const el = $('div', { class: cellCls });
+      if (cell.isLabel) el.textContent = cell.text;
+      else el.append($('span', { class: 'lb-ap-fill' }));
+      tb.append(el);
+      continue;
+    }
+    const wrap = $('div', {
+      class: cellCls,
+      title: CELL_TIP,
+      'data-t': ti,
+      'data-r': cell.isHeader ? 'h' : cell.bodyRow,
+      'data-c': cell.c,
+    });
+    const inp = !cell.isHeader && block.largeRows ? $('textarea', { class: 'lb-ap-inp', rows: '2' }) : $('input', { class: 'lb-ap-inp', type: 'text' });
+    inp.value = cell.text;
+    inp.setAttribute('aria-label', cell.isHeader ? `Table ${ti + 1} column ${cell.c + 1} heading` : `Table ${ti + 1} row ${cell.bodyRow + 1} column ${cell.c + 1}`);
+    inp.addEventListener('focus', () => {
+      selectPreviewTable(ctx, ti);
+      renderCellTip(ctx, wrap);
+    });
+    inp.addEventListener('blur', (e) => {
+      if (!e.relatedTarget?.closest?.('.lb-ap-tb')) ctx.pgEl.querySelector('.lb-ap-tip')?.remove();
+    });
+    inp.addEventListener('input', () => {
+      const val = inp.value;
+      if (cell.isHeader) t.headers[cell.c] = val;
+      else t.labels[cell.bodyRow][cell.c] = val;
+      const filled = val.trim().length > 0;
+      wrap.classList.toggle('lb-ap-label', filled);
+      wrap.classList.toggle('lb-ap-blank', !filled);
+      const widths = computeColumnWidths(t, A4.width - 2 * MARGIN);
+      tb.style.gridTemplateColumns = widths.map((w) => `${w}fr`).join(' ');
+      if (document.activeElement === inp) renderCellTip(ctx, wrap);
+    });
+    wrap.append(inp);
+    tb.append(wrap);
+  }
+  ctx.pgEl.append(tb);
+}
+
+function renderPreview(ctx) {
+  ctx.s.exercise = ctx.selectEl.value;
+  const layout = layoutPage(ctx.s, headingOpts(ctx));
+  const { width: W, height: H, heading, blocks } = layout;
+  ctx.pgEl.replaceChildren();
+  ctx.pgEl.style.aspectRatio = `${W} / ${H}`;
+
+  const hd = $('div', { class: 'lb-ap-hd' }, heading.title, $('small', {}, heading.subtitle));
+  hd.style.left = pct(heading.x, W);
+  hd.style.right = pct(heading.x, W);
+  hd.style.top = pct(H - (heading.titleY + 12), H);
+  ctx.pgEl.append(hd);
+
+  for (const b of blocks) {
+    if (b.kind === 'image-grid') {
+      for (const s of b.slots) {
+        const slot = $('div', { class: 'lb-ap-islot' }, 'Insert image');
+        Object.assign(slot.style, posStyle(s, W, H));
+        ctx.pgEl.append(slot);
+      }
+    } else if (b.kind === 'label') {
+      const lb = $('div', { class: 'lb-ap-lbl' }, b.text);
+      lb.style.left = pct(b.x, W);
+      lb.style.top = pct(H - (b.y + 10), H);
+      ctx.pgEl.append(lb);
+    } else if (b.kind === 'text') {
+      const label = ctx.s.kind === 'table' && !ctx.checking ? 'Type here (fills the rest)' : 'Type here';
+      const tx = $('div', { class: 'lb-ap-tx' }, label);
+      Object.assign(tx.style, posStyle(b, W, H));
+      ctx.pgEl.append(tx);
+    } else if (b.kind === 'table') {
+      buildTablePreview(ctx, b, W, H);
+    }
+  }
+  if (ctx.checking) ctx.capEl.textContent = 'Final check · fixed labels are shown as text';
+  else if (ctx.isEdit) ctx.capEl.textContent = `Preview · editing page ${ctx.pageNumber}`;
+  else ctx.capEl.textContent = 'Preview · added after the last page';
+}
+
+function renderAll(ctx) {
+  ctx.titleEl.textContent = ctx.checking ? 'Check your table page' : ctx.isEdit ? `Edit page ${ctx.pageNumber}` : 'Add a page';
+  ctx.exWrap.hidden = ctx.checking;
+  ctx.tabsEl.hidden = ctx.checking;
+  for (const b of ctx.tabsEl.children) b.classList.toggle('lb-on', b.dataset.k === ctx.s.kind);
+
+  ctx.renderControlsOnly();
+  renderPreview(ctx);
+
+  const okLabel = ctx.isEdit ? 'Save changes' : 'Add page';
+  if (ctx.checking) {
+    ctx.ftEl.replaceChildren(
+      $(
+        'button',
+        {
+          type: 'button',
+          class: 'lb-btn',
+          id: 'lbAddPageBack',
+          onclick: () => {
+            ctx.checking = false;
+            ctx.render();
+          },
+        },
+        'Back',
+      ),
+      $(
+        'button',
+        {
+          type: 'button',
+          class: 'lb-btn lb-primary',
+          id: 'lbAddPageConfirm',
+          onclick: () => void ctx.submit(),
+        },
+        okLabel,
+      ),
+    );
+  } else {
+    ctx.ftEl.replaceChildren(
+      $('button', { type: 'button', class: 'lb-btn', id: 'lbAddPageCancel', onclick: () => ctx.close(null) }, 'Cancel'),
+      $(
+        'button',
+        {
+          type: 'button',
+          class: 'lb-btn lb-primary',
+          id: 'lbAddPageOk',
+          onclick: () => {
+            if (ctx.s.kind === 'table') {
+              ctx.checking = true;
+              ctx.render();
+            } else {
+              void ctx.submit();
+            }
+          },
+        },
+        okLabel,
+      ),
+    );
+  }
+}
+
+export function askAddPage({ preselect, initial = null, pageNumber = null, checkLoss = null } = {}) {
+  return new Promise((resolve) => {
+    const prev = document.activeElement;
+    const isEdit = Boolean(initial);
+    const s = initial ? normalizeChoice({ ...initial, exercise: initial.exercise || preselect }) : defaultChoice('image', preselect);
+    const select = exerciseSelect(s.exercise);
+    select.id = 'lbAddPageExercise';
+
+    const titleEl = $('h2', {});
+    const exWrap = $('label', { class: 'lb-ap-fld' }, $('span', {}, 'Which exercise is it for?'), select);
+    const tabsEl = $('div', { class: 'lb-ap-tabs', role: 'tablist', 'aria-label': 'Page kind' });
+    const ctlEl = $('div', { class: 'lb-ap-ctl' });
+    const ftEl = $('div', { class: 'lb-ap-ft' });
+    const pgEl = $('div', { class: 'lb-ap-pg', id: 'lbAddPagePreview' });
+    const capEl = $('div', { class: 'lb-ap-cap' });
+
+    const ctx = {
+      s,
+      isEdit,
+      pageNumber,
+      checking: false,
+      titleEl,
+      exWrap,
+      selectEl: select,
+      tabsEl,
+      ctlEl,
+      ftEl,
+      pgEl,
+      capEl,
+      renderControlsOnly: () => {
+        if (ctx.checking) {
+          ctx.ctlEl.replaceChildren($('p', { class: 'lb-ap-muted' }, 'Review the page on the right. Fixed headings and labels stay uneditable; empty boxes stay fillable for the student.'));
+          return;
+        }
+        if (ctx.s.kind === 'image') ctx.ctlEl.replaceChildren(...buildImageControls(ctx));
+        else if (ctx.s.kind === 'text') ctx.ctlEl.replaceChildren(...buildTextControls(ctx));
+        else ctx.ctlEl.replaceChildren(...buildTableControls(ctx));
+      },
+      render: () => renderAll(ctx),
+      close: (val) => {
+        overlay.remove();
+        prev?.focus?.();
+        resolve(val);
+      },
+      submit: async () => {
+        ctx.s.exercise = select.value;
+        const out = normalizeChoice(ctx.s);
+        if (checkLoss) {
+          const msg = checkLoss(out);
+          if (msg && !(await askConfirm('Some content on this page will be removed', msg, isEdit ? 'Save changes' : 'Add page', true))) return;
+        }
+        ctx.close(out);
+      },
+    };
+
+    for (const [k, label] of [
+      ['image', 'Image'],
+      ['text', 'Text'],
+      ['table', 'Table'],
+    ]) {
+      tabsEl.append(
+        $(
+          'button',
+          {
+            type: 'button',
+            id: `lbTab${label}`,
+            role: 'tab',
+            'data-k': k,
+            onclick: () => {
+              ctx.s.kind = k;
+              if (k === 'table') trimTablesToFit(ctx);
+              ctx.render();
+            },
+          },
+          svgIcon(TAB_ICONS[k]),
+          label,
+        ),
+      );
+    }
+
+    select.addEventListener('change', () => {
+      ctx.s.exercise = select.value;
+      if (ctx.s.kind === 'table') trimTablesToFit(ctx);
+      ctx.render();
+    });
+
+    const leftPane = $('div', { class: 'lb-ap-left' }, titleEl, exWrap, tabsEl, ctlEl, $('div', { class: 'lb-ap-sp' }), ftEl);
+    const rightPane = $('div', { class: 'lb-ap-right' }, pgEl, capEl);
+    const dlg = $('div', { class: 'lb-modal lb-ap-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': isEdit ? 'Edit page' : 'Add a page' }, leftPane, rightPane);
+    const overlay = $(
+      'div',
+      {
+        class: 'lb-modal-backdrop',
+        onclick: (e) => {
+          if (e.target === overlay) ctx.close(null);
+        },
+      },
+      dlg,
+    );
+
+    overlay.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        if (ctx.checking) {
+          ctx.checking = false;
+          ctx.render();
+        } else ctx.close(null);
+      } else if (e.key === 'Tab') {
+        const focusable = [...dlg.querySelectorAll('button:not(:disabled), select:not(:disabled), input:not(:disabled), textarea:not(:disabled)')].filter((el) => el.offsetParent !== null);
+        if (!focusable.length) return;
+        const i = focusable.indexOf(document.activeElement);
+        if (e.shiftKey && i <= 0) {
+          e.preventDefault();
+          focusable.at(-1).focus();
+        } else if (!e.shiftKey && (i === -1 || i === focusable.length - 1)) {
+          e.preventDefault();
+          focusable[0].focus();
+        }
+      }
+    });
+
+    ctx.render();
+    document.body.append(overlay);
+    select.focus();
+  });
+}

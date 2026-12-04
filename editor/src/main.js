@@ -25,7 +25,7 @@ import { analyse, unparked } from './document.js';
 import { exportPdf, flattenedBytes } from './export.js';
 import { attachHints, keepFocusThroughZoom, MAX_ZOOM, onZoom } from './hints.js';
 import { setTestFileHook } from './images.js';
-import { deleteCurrentPage, insertBlankPage, insertImagePage } from './pages.js';
+import { addPage, deleteCurrentPage, editCurrentPage, insertPage } from './pages.js';
 import { checkForUpdate, isUpdateReload, returnToPlace, trackPlace, watchForUpdates } from './reload.js';
 import { fillSidebar, markCurrent } from './sidebar.js';
 import { decoratePage } from './slots.js';
@@ -138,7 +138,7 @@ bus.on('pagechanging', () => {
   updateDeleteButton();
   markCurrent();
 });
-bus.on('documenterror', ({ error }) => toast('Could not open that file: ' + error.message, 8000));
+bus.on('documenterror', ({ error }) => toast(`Could not open that file: ${error.message}`, 8000));
 
 // Read-only state and a file hook for automated tests.
 globalThis.typstRenderEditor = {
@@ -169,8 +169,9 @@ globalThis.typstRenderEditor = {
     });
     return { bytes: b, asked };
   },
-  insertBlankPage,
-  insertImagePage,
+  addPage,
+  editCurrentPage,
+  insertPage,
   deleteCurrentPage,
   slotInsert: (name) => document.querySelector(`.lb-slot[data-slot="${name}"] [data-act="slot-insert"]`)?.click(),
 };

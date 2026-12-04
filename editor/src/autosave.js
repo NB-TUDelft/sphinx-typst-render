@@ -19,14 +19,14 @@ export function workIsSaved() {
   return state.lastHash === `${doc.annotationStorage.serializable.hash}:${state.opCount}`;
 }
 
-export async function autosaveNow(fromTransform = false) {
+export async function autosaveNow(fromTransform = false, { force = false } = {}) {
   const a = app(),
     doc = a?.pdfDocument;
   if (!doc || !state.saveKey || doc !== state.doc) return; // id not (yet) for this document
   if ((state.busy && !fromTransform) || state.restorePending || state.otherTab || state.wiped) return;
   if (state.opCount === 0 && doc.annotationStorage.size === 0) return; // nothing changed yet
-  const hash = doc.annotationStorage.serializable.hash + ':' + state.opCount;
-  if (hash === state.lastHash) return;
+  const hash = `${doc.annotationStorage.serializable.hash}:${state.opCount}`;
+  if (!force && hash === state.lastHash) return;
   const id = state.saveKey;
   if (!fromTransform) state.busy = true;
   try {
@@ -34,8 +34,9 @@ export async function autosaveNow(fromTransform = false) {
     if (a.pdfDocument !== doc || state.saveKey !== id) return;
     await idb.put(id, { bytes, time: nowIso(), filename: state.filename });
     state.lastHash = hash;
-    setSaveBadge('Saved in this browser ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), 'ok');
+    setSaveBadge(`Saved in this browser ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`, 'ok');
   } catch (err) {
+    state.lastHash = null;
     console.warn('[typst-editor] autosave failed', err);
     setSaveBadge('Not saved. Export to keep your work.', 'warn');
   } finally {
@@ -61,7 +62,7 @@ export async function offerRestore({ quiet = false } = {}) {
     if (state.doc !== doc) return;
     if (imported && id) await keepImport(id, rec, doc);
     else if (hasBytes(rec)) await restoreSaved(id, rec, doc, quiet);
-    else if (id) void welcome(doc);
+    else if (id && !quiet) void welcome(doc);
   } finally {
     state.ready = true;
   }

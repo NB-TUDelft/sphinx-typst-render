@@ -23,27 +23,35 @@ work is safe across a reload because a save is the whole PDF (work order,
 - `editor/src/reload.js`, started from `main.js`:
   - `checkForUpdate()` fetches `version.json` with `cache: 'no-cache'` (so
     unchanged checks get `304 Not Modified`) every ~3 minutes (`CHECK_MS` ±
-    `15 s` jitter) and on tab focus (at most once per minute), stopping once a
-    newer release is found. Network trouble counts as no update.
-  - On a different release, it shows `#lbUpdate` (**Reload** and **×** for
-    Later) when visible and schedules an auto-reload once the student pauses
-    (`30 s` idle on a visible tab, `5 s` idle while hidden), resetting on
-    `input`, `keydown`, or `pointerdown`. Clicking **×** defers auto-reload for
-    that release.
-  - Before reloading, `saveNow()` waits for any running save/page change,
-    flushes any active drawing (`endCurrentEditing()`), runs `autosaveNow()`,
-    and checks `workIsSaved()`. A hidden or idle auto-reload re-checks safety
-    and idle timing right after saving so returning to the tab mid-save never
-    triggers a surprise reload, and only tries once per release (`TRIED`) so a
-    stale cache cannot loop. Concurrent clicks on **Reload** share one
+    `15 s` jitter) and on tab focus (at most once per minute). Polling continues
+    even when the current update is deferred with `×`, so a still-newer release
+    resets `deferred` and offers itself. Network trouble counts as no update.
+  - On a different release, `offerUpdate()` retries every 500 ms if the editor
+    is not yet ready or is busy/reopening, shows `#lbUpdate` (**Reload** and
+    **×** for Later) only when visible (preserving `.lb-restore` until the tab
+    is shown), and schedules an auto-reload once the student pauses (`30 s` idle
+    on a visible tab, `5 s` idle while hidden), resetting on `input`,
+    `keydown`, `pointerdown`, `scroll`, and passive `wheel` (with `onActivity`
+    calling `offerUpdate()`). Clicking **×** defers auto-reload for that
+    release.
+  - Before reloading, `saveNow()` waits for any running save/page change, blurs
+    any focused `.annotationLayer` field, flushes any active drawing
+    (`endCurrentEditing()`), runs `autosaveNow(false, { force: true })` (always
+    persisting when the document has work, clearing `lastHash` if IndexedDB
+    fails), and checks `workIsSaved()`. A hidden or idle auto-reload re-checks
+    safety and idle timing right after saving with a `2000 ms` retry backoff
+    (avoiding a 0 ms spin loop while a modal or Draw mode is open). `session.set()`
+    verifies persistence in `sessionStorage`, and auto-reload aborts if `TRIED`
+    could not be persisted so disabled `sessionStorage` plus a stale cached
+    `viewer.html` cannot loop. Concurrent clicks on **Reload** share one
     in-flight promise and disable the button while saving.
   - Before the page goes (`pagehide`, and before an update's reload), pdf.js's
     own place for the view (`updateviewarea`'s `#page=&zoom=` link) is kept in
     the tab's `sessionStorage`; once the document and its saved work are open,
     `returnToPlace()` goes back there with `linkService.setHash()`. `offerRestore({ quiet })`
-    skips the redundant restore bar on a successful update reload, and the
-    update toast waits until the tab is visible so it is not missed while
-    hidden.
+    skips both the redundant restore bar and `welcome()` on an unedited document
+    during a quiet update reload, and the update toast waits until the tab is
+    visible so it is not missed while hidden.
 - Only editors from this release on update themselves: an editor already open
   on an earlier release has no check and changes only on a reload.
 

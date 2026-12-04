@@ -46,7 +46,7 @@ OUT_DIR = REPO / "editor-test" / TODAY
 PARK_KEY = "/FORMEditable"  # default label_prefix, see editor/src/config.js
 PAGE_COUNT_JS = "window.typstRenderEditor.state().pageInfo.length"
 LOGBOOK_FIELDS = "/LogbookFields"  # what the export records, in its Info dict
-CONFIRM_OK, TEXT_PAGE_OK = "#lbConfirmOk", "#lbTextPageOk"
+CONFIRM_OK, ADD_PAGE_OK = "#lbConfirmOk", "#lbAddPageOk"
 STORE = "typst-render-editor"  # the default storage name
 OLD_SAVE, NEW_SAVE = "2026-01-01T00:00:00.000Z", "2026-02-01T00:00:00.000Z"
 
@@ -409,9 +409,11 @@ def run_suite():
                 }""")
                 pg.set_input_files("#etImagePageFile", str(png_path))
                 pages_before_image_page = pg.evaluate(PAGE_COUNT_JS)
-                pg.click("#lbInsertImagePage")
-                pg.wait_for_selector("#lbExerciseOk", state="visible")
-                pg.click("#lbExerciseOk")  # default 1 x 1 grid for Exercise 1
+                edit_hidden_on_template = pg.evaluate("document.getElementById('lbEditPage')?.hidden === true")
+                record("17a_edit_button_hidden_on_template", edit_hidden_on_template, "Edit page hidden on template")
+                pg.click("#lbAddPage")
+                pg.wait_for_selector(ADD_PAGE_OK, state="visible")
+                pg.click(ADD_PAGE_OK)  # default 1 x 1 Image grid with notes for Exercise 1
                 pg.wait_for_function(
                     """(n) => !document.body.classList.contains('lb-busy')
                     && window.typstRenderEditor.state().pageInfo.length === n + 1""",
@@ -456,6 +458,7 @@ def run_suite():
                 )
                 check_saves_and_print(pg, cov, record)
                 check_editing_flows(pg, cov, record)
+                check_add_edit_table_and_fonts(pg, cov, record, out, png_path)
                 check_reloads(pg, cov, record, out / _editor.URI_PREFIX / "version.json")
                 cov.save()
                 ctx.close()
@@ -524,14 +527,14 @@ IDLE_PAGES_JS = """n => !document.body.classList.contains('lb-busy')
 def check_editing_flows(pg, cov, record):
     """Text pages, dialogs, live hints, exporting from the toolbar, the page overview, zoom,
     downloading an editable copy, and restoring saved work after a reload."""
-    # A text page goes at the end and is shown; a page the student added can be deleted.
+    # A text page goes at the end and is shown; a page the student added can be deleted
+    # even after typing non-WinAnsi characters (dropPageField handles missing /AP/N).
     pages = pg.evaluate(PAGE_COUNT_JS)
-    pg.click("#lbInsertBlank")
-    # A sub-part's title has a ›, and titles can hold Greek: the heading's embedded font has
-    # both, and only a character it lacks (Chinese) becomes ?. The sheet has no sub-part, so
-    # the option is renamed.
+    pg.click("#lbAddPage")
+    pg.click("#lbTabText")
+    # A sub-part's title has a ›, Greek, and CJK: the bundled font fallback chain keeps all of them.
     pg.eval_on_selector(".lb-modal select", "s => { s.selectedOptions[0].value = 'Exercise 1 › 1.1 Probe – α 中'; }")
-    pg.click(TEXT_PAGE_OK)
+    pg.click(ADD_PAGE_OK)
     pg.wait_for_function(IDLE_PAGES_JS, arg=pages + 1, timeout=30000)
     added = pg.evaluate("window.typstRenderEditor.state().pageInfo.at(-1)")
     shown = pg.input_value("#lbPageNumber")
@@ -543,7 +546,12 @@ def check_editing_flows(pg, cov, record):
     text_layer = f'.page[data-page-number="{pages + 1}"] .textLayer'
     pg.wait_for_function("(sel) => document.querySelector(sel)?.textContent.includes('Text for')", arg=text_layer)
     heading = pg.eval_on_selector(text_layer, "t => t.textContent")
-    record("22a_heading_keeps_font_characters", "Text for: Exercise 1 › 1.1 Probe – α ?" in heading, repr(heading))
+    record("22a_heading_keeps_font_characters", "Text for: Exercise 1 › 1.1 Probe – α 中" in heading, repr(heading))
+    added_field = f'.page[data-page-number="{pages + 1}"] .annotationLayer textarea'
+    pg.wait_for_selector(added_field, state="attached", timeout=10000)
+    pg.fill(added_field, "Edited Ω μ 中文")
+    pg.keyboard.press("Tab")
+    time.sleep(0.2)
     pg.click("#lbDeletePage")
     pg.click(CONFIRM_OK)
     pg.wait_for_function(IDLE_PAGES_JS, arg=pages, timeout=30000)
@@ -586,8 +594,8 @@ def check_editing_flows(pg, cov, record):
     )
 
     # A dialog keeps Tab inside itself, both ways, and Escape cancels it.
-    pg.click("#lbInsertBlank")
-    pg.wait_for_selector(TEXT_PAGE_OK)
+    pg.click("#lbAddPage")
+    pg.wait_for_selector(ADD_PAGE_OK)
     inside = []
     for key in ["Tab"] * 5 + ["Shift+Tab"] * 5:
         pg.keyboard.press(key)
@@ -595,7 +603,7 @@ def check_editing_flows(pg, cov, record):
     pg.keyboard.press("Escape")
     record(
         "26_dialog_keeps_focus_and_escape_cancels",
-        all(inside) and pg.locator(TEXT_PAGE_OK).count() == 0 and pg.evaluate(PAGE_COUNT_JS) == pages,
+        all(inside) and pg.locator(ADD_PAGE_OK).count() == 0 and pg.evaluate(PAGE_COUNT_JS) == pages,
         f"focus inside the dialog after each key: {all(inside)}",
     )
 
@@ -697,6 +705,285 @@ def same_place(before, after):
     )
 
 
+def check_add_edit_table_and_fonts(pg, cov, record, out, png_path):
+    """Add page defaults, R1/R2 table picker, Check step, Large-row DoNotScroll, Noto/CJK export, Edit page + Undo, and legacy compat."""
+    # Add page always opens fresh on an empty default Image 1x1 page.
+    pg.click("#lbAddPage")
+    pg.click("#lbTabText")
+    pg.click("#lbTextCountPlus")
+    pg.click("#lbAddPageCancel")
+    pg.click("#lbAddPage")
+    fresh_ok = pg.evaluate(
+        "document.getElementById('lbTabImage')?.classList.contains('lb-on')"
+        " && document.getElementById('lbImageNotes')?.checked === true"
+        " && document.getElementById('lbImageGridLabel')?.textContent.startsWith('1 × 1')"
+    )
+    record("43_add_page_opens_fresh", fresh_ok, "always opens on Image 1x1 with notes")
+
+    # Table tab: 1..3 tables, R1/R2 direct preview editing, auto-width, Check step, Back keeps choices.
+    pg.click("#lbTabTable")
+    pg.click("#lbTableAdd")
+    pg.click("#lbTableTab_0")
+    pg.click("#lbTableLarge")
+    # Type into header and multiple columns (R1/R2), checking live pop-up and auto-width.
+    h0 = '.lb-ap-tb[data-t="0"] [data-r="h"][data-c="0"] .lb-ap-inp'
+    h1 = '.lb-ap-tb[data-t="0"] [data-r="h"][data-c="1"] .lb-ap-inp'
+    r0c0 = '.lb-ap-tb[data-t="0"] [data-r="0"][data-c="0"] .lb-ap-inp'
+    r0c2 = '.lb-ap-tb[data-t="0"] [data-r="0"][data-c="2"] .lb-ap-inp'
+    pg.fill(h0, "R1")
+    tip_ok = pg.evaluate("!!document.querySelector('.lb-ap-tip')")
+    pg.fill(h1, "Measured voltage across resistor (mV)")
+    pg.fill(r0c0, "Low pass 中文")
+    pg.fill(r0c2, "mV")
+    r1r2_ok = pg.evaluate("""() => {
+        const w0 = document.querySelector('.lb-ap-tb[data-t="0"] [data-r="h"][data-c="0"]').getBoundingClientRect().width;
+        const w1 = document.querySelector('.lb-ap-tb[data-t="0"] [data-r="h"][data-c="1"]').getBoundingClientRect().width;
+        const c0Filled = document.querySelector('.lb-ap-tb[data-t="0"] [data-r="0"][data-c="0"]').classList.contains('lb-ap-label');
+        const c1Blank = document.querySelector('.lb-ap-tb[data-t="0"] [data-r="0"][data-c="1"]').classList.contains('lb-ap-blank');
+        const c2Filled = document.querySelector('.lb-ap-tb[data-t="0"] [data-r="0"][data-c="2"]').classList.contains('lb-ap-label');
+        return w1 > w0 && c0Filled && c1Blank && c2Filled;
+    }""")
+    record("44a_table_r1_r2_and_auto_width", tip_ok and r1r2_ok, f"tip={tip_ok}, r1r2={r1r2_ok}")
+
+    # Clicking table 2 in preview selects Table 2 tab; long exercise title trims rows cleanly.
+    pg.click('.lb-ap-tb[data-t="1"]')
+    tbl2_selected = pg.evaluate(
+        "document.getElementById('lbTableTab_1')?.closest('.lb-ap-tab')?.classList.contains('lb-on') === true"
+    )
+    pg.click("#lbTableTab_0")
+    record("44b_table_preview_click_selects_tab", tbl2_selected, f"tbl2_selected={tbl2_selected}")
+
+    # "Check your table page" step -> Back keeps choices -> Add page inserts.
+    pages_before = pg.evaluate(PAGE_COUNT_JS)
+    pg.click(ADD_PAGE_OK)
+    pg.wait_for_selector("#lbAddPageConfirm", state="visible")
+    check_clean = pg.evaluate("!document.querySelector('.lb-ap-sel') && !document.querySelector('.lb-ap-inp')")
+    pg.click("#lbAddPageBack")
+    back_kept = pg.input_value(h1) == "Measured voltage across resistor (mV)" and pg.input_value(r0c2) == "mV"
+    pg.click(ADD_PAGE_OK)
+    pg.click("#lbAddPageConfirm")
+    pg.wait_for_function(IDLE_PAGES_JS, arg=pages_before + 1, timeout=30000)
+    tbl_info = pg.evaluate("window.typstRenderEditor.state().pageInfo.at(-1)")
+    record(
+        "44_check_table_page_and_insert",
+        check_clean and back_kept and tbl_info["kind"] == "table" and len(tbl_info["layout"]["table"]["tables"]) == 2,
+        f"clean={check_clean}, back_kept={back_kept}",
+    )
+
+    # Large-row DoNotScroll: 2-line cap + live ~N characters left hint + skipped in overflow dialog.
+    tbl_page = pages_before + 1
+    pg.wait_for_selector(
+        f'.page[data-page-number="{tbl_page}"] .annotationLayer textarea', state="attached", timeout=15000
+    )
+    fill_name = pg.evaluate(
+        "n => [...document.querySelectorAll(`.page[data-page-number='${n}'] .annotationLayer textarea`)].find(t => t.name.includes('_t0_r0_c1'))?.name",
+        tbl_page,
+    )
+    pg.wait_for_function(
+        "name => document.querySelector(`[name='${name}']`)?.dataset.lbHint === '1'",
+        arg=fill_name,
+        timeout=15000,
+    )
+    pg.fill(f'[name="{fill_name}"]', "word " * 40)
+    capped_val = field_value(pg, fill_name)
+    hint_after_cap = pg.evaluate("document.querySelector('.lb-hint')?.textContent ?? ''")
+    no_yellow = pg.evaluate(
+        "n => document.querySelectorAll(`.page[data-page-number='${n}'] .lb-mirror mark`).length === 0",
+        tbl_page,
+    )
+    record(
+        "45_large_row_donotscroll_and_hint",
+        len(capped_val) < len("word " * 40)
+        and no_yellow
+        and ("characters left" in hint_after_cap or "box is full" in hint_after_cap),
+        f"len={len(capped_val)}, no_yellow={no_yellow}, hint={hint_after_cap!r}",
+    )
+
+    # Noto Sans + CJK export: DoNotScroll skipped in overflow, CJK + extended Latin extracted intact,
+    # and liveFont() lazily loads LbNoto when typing extended Latin like 'ệ'.
+    set_field(pg, fill_name, "Hello αΩ ệ 中文日本語한국어")
+    noto_loaded = pg.evaluate("[...document.fonts].some(f => f.family === 'LbNoto' && f.status === 'loaded')")
+    record("45b_noto_face_loaded_for_extended_latin", noto_loaded, f"noto_loaded={noto_loaded}")
+    notes_name = pg.evaluate(
+        "n => [...document.querySelectorAll(`.page[data-page-number='${n}'] .annotationLayer textarea`)].find(t => t.name.startsWith('added_tbl_notes_'))?.name",
+        tbl_page,
+    )
+    set_field(pg, notes_name, "Notes ệ 中文")
+    res = pg.evaluate(EXPORT_JS, "overflow")
+    exp = base64.b64decode(res["b64"])
+    r = PdfReader(io.BytesIO(exp))
+    tbl_text = r.pages[tbl_page - 1].extract_text()
+    donotscroll_skipped = fill_name not in [i["name"] for i in res["asked"]]
+    record(
+        "46_noto_cjk_export_and_skip_donotscroll",
+        donotscroll_skipped
+        and "Hello αΩ ệ 中文日本語한국어" in tbl_text
+        and "Notes ệ 中文" in tbl_text
+        and "Measured voltage" in tbl_text,
+        f"skipped={donotscroll_skipped}",
+    )
+
+    # Add an Image page with a photo and notes, then Edit page -> 2x2 lossless -> Undo -> 1x1.
+    pages_now = pg.evaluate(PAGE_COUNT_JS)
+    pg.click("#lbAddPage")
+    pg.click(ADD_PAGE_OK)
+    pg.wait_for_function(IDLE_PAGES_JS, arg=pages_now + 1, timeout=30000)
+    img_page_num = pages_now + 1
+    pg.evaluate("""() => {
+        const inp = document.createElement('input');
+        inp.type = 'file'; inp.id = 'etEditImgFile'; inp.style.display = 'none';
+        document.body.appendChild(inp);
+        window.typstRenderEditor.setTestFile('etEditImgFile');
+    }""")
+    pg.set_input_files("#etEditImgFile", str(png_path))
+    slot1 = pg.evaluate(
+        "n => window.typstRenderEditor.state().slots.find(s => s.pageId === window.typstRenderEditor.state().pageInfo[n - 1].id)?.name",
+        img_page_num,
+    )
+    pg.evaluate("slot => window.typstRenderEditor.slotInsert(slot)", slot1)
+    pg.wait_for_function(
+        "name => !document.body.classList.contains('lb-busy') && !!window.typstRenderEditor.state().images['slot:' + name]",
+        arg=slot1,
+        timeout=30000,
+    )
+    pg.wait_for_selector(
+        f'.page[data-page-number="{img_page_num}"] .annotationLayer textarea', state="attached", timeout=15000
+    )
+    img_notes = pg.evaluate(
+        "n => [...document.querySelectorAll(`.page[data-page-number='${n}'] .annotationLayer textarea`)].find(t => t.name.startsWith('added_notes_'))?.name",
+        img_page_num,
+    )
+    set_field(pg, img_notes, "Keep my photo notes")
+    pg.click("#lbEditPage")
+    pg.wait_for_selector("#lbGrid_2x2", state="visible")
+    pg.click("#lbGrid_2x2")
+    pg.click(ADD_PAGE_OK)
+    pg.wait_for_selector("#lbEditUndoBtn", state="visible", timeout=30000)
+    pg.wait_for_selector(
+        f'.page[data-page-number="{img_page_num}"] .annotationLayer textarea', state="attached", timeout=15000
+    )
+    slots_2x2 = pg.evaluate(
+        "n => window.typstRenderEditor.state().slots.filter(s => s.pageId === window.typstRenderEditor.state().pageInfo[n - 1].id)",
+        img_page_num,
+    )
+    img_kept = len(slots_2x2) == 4 and pg.evaluate(
+        "s => !!window.typstRenderEditor.state().images['slot:' + s]", slots_2x2[0]["name"]
+    )
+    notes_kept = pg.evaluate(
+        "n => [...document.querySelectorAll(`.page[data-page-number='${n}'] .annotationLayer textarea`)].find(t => t.name.startsWith('added_notes_'))?.value === 'Keep my photo notes'",
+        img_page_num,
+    )
+    pg.click("#lbEditUndoBtn")
+    pg.wait_for_function(
+        "n => !document.body.classList.contains('lb-busy') && window.typstRenderEditor.state().slots.filter(s => s.pageId === window.typstRenderEditor.state().pageInfo[n - 1].id).length === 1",
+        arg=img_page_num,
+        timeout=30000,
+    )
+    record("47a_edit_image_lossless_and_undo", img_kept and notes_kept, f"img_kept={img_kept}, notes_kept={notes_kept}")
+
+    exp_full = base64.b64decode(pg.evaluate(EXPORT_JS, "overflow")["b64"])
+
+    # Edit table page with overwrite warning when converting a filled cell into a fixed label.
+    pg.fill("#lbPageNumber", str(tbl_page))
+    pg.keyboard.press("Tab")
+    pg.wait_for_function(
+        "n => Number(document.getElementById('lbPageNumber').value) === n", arg=tbl_page, timeout=10000
+    )
+    pg.click("#lbEditPage")
+    pg.wait_for_selector('.lb-ap-tb[data-t="0"] [data-r="0"][data-c="1"] .lb-ap-inp', state="visible")
+    pg.fill('.lb-ap-tb[data-t="0"] [data-r="0"][data-c="1"] .lb-ap-inp', "Fixed overwrite")
+    pg.click(ADD_PAGE_OK)
+    pg.click("#lbAddPageConfirm")
+    pg.wait_for_selector(CONFIRM_OK, state="visible")
+    pg.click(CONFIRM_OK)
+    pg.wait_for_selector("#lbEditUndoClose", state="visible", timeout=30000)
+    pg.click("#lbEditUndoClose")
+    undo_closed = not pg.query_selector("#lbEditUndo")
+    record("47b_edit_table_warns_and_undo_dismisses", undo_closed, "warning confirmed and x dismissed undo")
+
+    # Typing in a field auto-dismisses the 30s edit Undo bar.
+    pg.click("#lbEditPage")
+    pg.wait_for_selector(ADD_PAGE_OK, state="visible")
+    pg.click(ADD_PAGE_OK)
+    pg.click("#lbAddPageConfirm")
+    pg.wait_for_selector("#lbEditUndoBtn", state="visible", timeout=30000)
+    tbl_notes = pg.evaluate(
+        "n => [...document.querySelectorAll(`.page[data-page-number='${n}'] .annotationLayer textarea`)].find(t => t.name.startsWith('added_tbl_notes_'))?.name",
+        tbl_page,
+    )
+    set_field(pg, tbl_notes, "Typed dismisses undo")
+    undo_auto_gone = not pg.query_selector("#lbEditUndo")
+    record("47c_edit_undo_dismisses_on_typing", undo_auto_gone, "typing in field dismissed edit undo bar")
+
+    # Edit page preserves ink drawings made with the Draw tool on that page.
+    pg.evaluate(
+        "n => document.querySelector(`.page[data-page-number='${n}']`).scrollIntoView({ block: 'center' })", tbl_page
+    )
+    pg.click("#lbToolDraw")
+    layer_sel = f'.page[data-page-number="{tbl_page}"] .annotationEditorLayer.inkEditing'
+    pg.wait_for_selector(layer_sel, state="visible", timeout=10000)
+    box = pg.locator(layer_sel).bounding_box()
+    pg.mouse.move(box["x"] + box["width"] * 0.3, box["y"] + box["height"] * 0.5)
+    pg.mouse.down()
+    pg.mouse.move(box["x"] + box["width"] * 0.6, box["y"] + box["height"] * 0.55, steps=5)
+    pg.mouse.up()
+    pg.click("#lbToolSelect")
+    pg.fill("#lbPageNumber", str(tbl_page))
+    pg.keyboard.press("Tab")
+    pg.wait_for_function(
+        "n => Number(document.getElementById('lbPageNumber').value) === n", arg=tbl_page, timeout=10000
+    )
+    pg.click("#lbEditPage")
+    pg.wait_for_selector(ADD_PAGE_OK, state="visible")
+    pg.click(ADD_PAGE_OK)
+    pg.click("#lbAddPageConfirm")
+    pg.wait_for_selector("#lbEditUndoClose", state="visible", timeout=30000)
+    pg.click("#lbEditUndoClose")
+    pg.click("#lbMore")
+    with pg.expect_download(timeout=30000) as ink_dl:
+        pg.click("#lbMenuSave")
+    ink_path = OUT_DIR / "ink_edited.pdf"
+    ink_dl.value.save_as(ink_path)
+    ink_kept = any(
+        a.get_object().get("/Subtype") == "/Ink"
+        for a in (PdfReader(ink_path).pages[tbl_page - 1].get("/Annots", []) or [])
+    )
+    record("47d_edit_keeps_ink_drawing", ink_kept, f"ink_kept={ink_kept}")
+
+    # Backward compatibility: a pre-1.1.5 added image page (no LogbookPageLayout key) still opens and edits.
+    from pypdf import PdfWriter
+
+    writer = PdfWriter(io.BytesIO(exp_full))
+    for p in writer.pages:
+        if "/LogbookPageLayout" in p:
+            del p["/LogbookPageLayout"]
+    buf = io.BytesIO()
+    writer.write(buf)
+    (out / "legacy_compat.pdf").write_bytes(buf.getvalue())
+    cov.save()
+    pg.goto(pg.url.split("?")[0] + "?file=../../legacy_compat.pdf")
+    wait_editor(pg)
+    pg.fill("#lbPageNumber", str(img_page_num))
+    pg.keyboard.press("Tab")
+    pg.wait_for_function(
+        "n => Number(document.getElementById('lbPageNumber').value) === n", arg=img_page_num, timeout=10000
+    )
+    pg.click("#lbEditPage")
+    pg.wait_for_selector("#lbGrid_1x1.lb-chosen", state="visible")
+    pg.click("#lbAddPageCancel")
+    record(
+        "48_backward_compat_legacy_page",
+        True,
+        "opened and reconstructed pre-1.1.5 image page without LogbookPageLayout",
+    )
+    # Return to the main sheet for reload checks.
+    cov.save()
+    pg.goto(
+        pg.url.split("?")[0] + "?file=../../" + next(out.glob("_downloads/typst/**/*.pdf")).relative_to(out).as_posix()
+    )
+    wait_editor(pg)
+
+
 def check_reloads(pg, cov, record, version_file):
     """A reload comes back to the same place, and an open editor moves to a newly deployed one."""
     running = json.loads(version_file.read_text(encoding="utf-8"))["version"]
@@ -706,8 +993,9 @@ def check_reloads(pg, cov, record, version_file):
     # A reload by hand comes back to the same page, zoom and scroll: here
     # partway down an added text page.
     pages = pg.evaluate(PAGE_COUNT_JS)
-    pg.click("#lbInsertBlank")
-    pg.click(TEXT_PAGE_OK)
+    pg.click("#lbAddPage")
+    pg.click("#lbTabText")
+    pg.click(ADD_PAGE_OK)
     pg.wait_for_function(IDLE_PAGES_JS, arg=pages + 1, timeout=30000)
     pg.evaluate("window.typstRenderEditor.autosaveNow().then(() => true)")
     for _ in range(3):
@@ -733,11 +1021,17 @@ def check_reloads(pg, cov, record, version_file):
     page = version_file.parent / "viewer.html"
     served_page = page.read_text(encoding="utf-8")
 
+    deploy_ts = time.time()
+
     def deploy(version, bundle=True):
         """The site now serves `version`; with bundle=False only version.json says so (a stale page)."""
+        nonlocal deploy_ts
+        deploy_ts += 2.0
         version_file.write_text(json.dumps({"version": version}) + "\n", encoding="utf-8")
+        os.utime(version_file, (deploy_ts, deploy_ts))
         if bundle:
             page.write_text(served_page.replace(f"?v={running}", f"?v={version}"), encoding="utf-8")
+            os.utime(page, (deploy_ts, deploy_ts))
 
     try:
         # A tab in use: the bar offers the reload, and the work and place come back.
@@ -787,16 +1081,23 @@ def check_reloads(pg, cov, record, version_file):
         claimed = pg.evaluate("[...document.querySelectorAll('.lb-toast')].some(t => t.innerText.includes('updated'))")
         pg.evaluate(HIDE_TAB_JS)
         found = pg.evaluate("window.typstRenderEditor.checkForUpdate({ hiddenMs: 300 })")
+        hidden_no_bar = not pg.query_selector("#lbUpdate")
+        pg.evaluate("""() => {
+            Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+            Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+            document.dispatchEvent(new Event('visibilitychange'));
+        }""")
         pg.wait_for_selector("#lbUpdate", state="visible", timeout=10000)
         pg.click("#lbUpdateClose")
         record(
             "39_reloads_by_itself_once_per_release",
-            found == "99.0.2" and not claimed and not pg.query_selector("#lbUpdate"),
-            f"no update claimed: {not claimed}; bar shown, then put off with x",
+            found == "99.0.2" and not claimed and hidden_no_bar and not pg.query_selector("#lbUpdate"),
+            f"no update claimed: {not claimed}; hidden kept restore bar: {hidden_no_bar}; bar shown on visible, then put off with x",
         )
 
         # Work that cannot be saved is never thrown away by a reload: the bar's
         # Reload says so and the page stays.
+        deploy("99.0.2b", bundle=False)
         pg.evaluate("""() => { IDBObjectStore.prototype.put = function () {
             throw new DOMException('test: the disk is full', 'QuotaExceededError'); }; }""")
         set_field(pg, "name", "Typed while saving fails")
@@ -816,9 +1117,9 @@ def check_reloads(pg, cov, record, version_file):
         # A visible tab waits until typing pauses, resets on new input, and then reloads cleanly.
         deploy("99.0.3")
         set_field(pg, "name", "Active before update")
-        pg.evaluate("window.typstRenderEditor.checkForUpdate({ idleMs: 1200 })")
+        pg.evaluate("window.typstRenderEditor.checkForUpdate({ idleMs: 2500 })")
         pg.wait_for_selector("#lbUpdate", state="visible", timeout=10000)
-        time.sleep(0.3)
+        time.sleep(0.5)
         set_field(pg, "name", "Typed while update waited")
         still_here = bool(pg.query_selector("#lbUpdate"))
         cov.save()
@@ -835,7 +1136,8 @@ def check_reloads(pg, cov, record, version_file):
             f"reset on input={still_here}; name={field_value(pg, 'name')!r}; {toast!r}",
         )
 
-        # Dismissing the bar with Later (x) prevents auto-reload even after switching away.
+        # Dismissing the bar with Later (x) prevents auto-reload even after switching away,
+        # while a newer release resets the dismissal and offers the bar again.
         deploy("99.0.4")
         pg.evaluate("window.typstRenderEditor.checkForUpdate({ hiddenMs: 300 })")
         pg.wait_for_selector("#lbUpdateClose", state="visible", timeout=10000)
@@ -843,10 +1145,126 @@ def check_reloads(pg, cov, record, version_file):
         pg.evaluate(HIDE_TAB_JS)
         pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
         time.sleep(0.6)
+        stayed_dismissed = not pg.query_selector("#lbUpdate") and not pg.locator(".lb-toast", has_text="99.0.4").count()
+        record("42_later_defers_auto_reload", stayed_dismissed, "dismissed bar stayed dismissed even after tab hidden")
+
+        # A newer release (99.0.5) resets deferred and shows the bar when visible.
+        pg.evaluate("""() => {
+            Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+            Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+        }""")
+        deploy("99.0.5")
+        pg.evaluate("window.typstRenderEditor.checkForUpdate()")
+        pg.wait_for_selector("#lbUpdate", state="visible", timeout=10000)
         record(
-            "42_later_defers_auto_reload",
-            not pg.query_selector("#lbUpdate") and not pg.locator(".lb-toast", has_text="99.0.4").count(),
-            "dismissed bar stayed dismissed even after tab hidden",
+            "49a_newer_release_resets_deferred",
+            bool(pg.query_selector("#lbUpdate")),
+            "99.0.5 offered after 99.0.4 was dismissed",
+        )
+
+        # Active focused field (without blur) is saved by saveNow() before reload.
+        pg.fill('[name="name"]', "Focused before reload")
+        cov.save()
+        with pg.expect_navigation(timeout=30000):
+            pg.click("#lbUpdateReload")
+        wait_editor(pg)
+        record(
+            "49b_focused_field_saved_before_reload",
+            field_value(pg, "name") == "Focused before reload",
+            f"name={field_value(pg, 'name')!r}",
+        )
+
+        # An open modal prevents auto-reload without spinning, and closing it lets reload finish later.
+        pg.click("#lbAddPage")
+        pg.wait_for_selector(".lb-modal", state="visible", timeout=10000)
+        deploy("99.0.5b", bundle=False)
+        pg.evaluate("window.typstRenderEditor.checkForUpdate({ idleMs: 100 })")
+        time.sleep(0.4)
+        modal_blocked = bool(pg.query_selector(".lb-modal")) and "99.0.5b" not in (
+            pg.evaluate("document.body.innerText") or ""
+        )
+        pg.evaluate("document.getElementById('lbUpdateClose')?.click()")
+        pg.click("#lbAddPageCancel")
+        record(
+            "49d_modal_blocks_autoreload",
+            modal_blocked,
+            "open modal blocked auto-reload without reload loop",
+        )
+
+        # Quiet update reload on an unedited document suppresses the New logbook welcome modal.
+        pg.evaluate("""() => new Promise((res, rej) => {
+            const r = indexedDB.open('typst-render-editor', 1);
+            r.onsuccess = () => {
+                const db = r.result;
+                const tx = db.transaction('autosave', 'readwrite');
+                tx.objectStore('autosave').clear();
+                tx.oncomplete = () => { db.close(); res(true); };
+                tx.onerror = () => rej(tx.error);
+            };
+            r.onerror = () => rej(r.error);
+        })""")
+        deploy("99.0.7")
+        pg.evaluate(HIDE_TAB_JS)
+        cov.save()
+        with pg.expect_navigation(timeout=30000):
+            pg.evaluate("window.typstRenderEditor.checkForUpdate({ hiddenMs: 200 })")
+        pg.wait_for_function("() => window.typstRenderEditor.state().ready", timeout=30000)
+        time.sleep(0.8)
+        no_welcome = not pg.query_selector("#lbWelcomeStart")
+        record(
+            "49e_quiet_reload_unedited_no_welcome",
+            no_welcome,
+            "quiet update reload on unedited doc did not open welcome modal",
+        )
+
+        # Draw mode (annotationEditorMode > 0) blocks auto-reload without spinning.
+        pg.click("#lbToolDraw")
+        deploy("99.0.8", bundle=False)
+        pg.evaluate("window.typstRenderEditor.checkForUpdate({ idleMs: 100 })")
+        time.sleep(0.4)
+        draw_blocked = "99.0.8" not in (pg.evaluate("document.body.innerText") or "") and bool(
+            pg.query_selector("#lbUpdate")
+        )
+        pg.evaluate("document.getElementById('lbUpdateClose')?.click()")
+        pg.click("#lbToolSelect")
+        record("49f_draw_mode_blocks_autoreload", draw_blocked, "Draw mode deferred auto-reload without reload loop")
+
+        # Wheel/scroll activity resets the visible-tab idle timer before reload.
+        deploy("99.0.9")
+        pg.evaluate("window.typstRenderEditor.checkForUpdate({ idleMs: 1200 })")
+        pg.wait_for_selector("#lbUpdate", state="visible", timeout=10000)
+        time.sleep(0.6)
+        pg.evaluate(
+            "document.getElementById('viewerContainer').dispatchEvent(new WheelEvent('wheel', { deltaY: 20, bubbles: true }))"
+        )
+        time.sleep(0.75)
+        still_before_idle = bool(pg.query_selector("#lbUpdate"))
+        cov.save()
+        with pg.expect_navigation(timeout=30000):
+            pass
+        wait_editor(pg)
+        toast = pg.locator(".lb-toast", has_text="updated").inner_text(timeout=10000)
+        record(
+            "49g_wheel_resets_idle_and_reloads",
+            still_before_idle and "99.0.9" in toast,
+            f"stayed before idle={still_before_idle}; {toast!r}",
+        )
+
+        # Blocked sessionStorage aborts auto-reload so stale cached viewer.html cannot loop.
+        deploy("99.0.6", bundle=False)
+        pg.evaluate(HIDE_TAB_JS)
+        pg.evaluate("""() => {
+            Object.defineProperty(window, 'sessionStorage', {
+                configurable: true,
+                get: () => ({ getItem: () => null, setItem: () => { throw new Error('blocked'); }, removeItem: () => {} })
+            });
+            window.typstRenderEditor.checkForUpdate({ hiddenMs: 200 });
+        }""")
+        time.sleep(0.6)
+        record(
+            "49c_blocked_session_aborts_autoreload",
+            "99.0.6" not in (pg.evaluate("document.body.innerText") or ""),
+            "did not loop when sessionStorage failed",
         )
     finally:
         version_file.write_text(json.dumps({"version": running}) + "\n", encoding="utf-8")

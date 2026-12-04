@@ -18,7 +18,7 @@ export function modal(title, body, actions, label) {
         'button',
         {
           type: 'button',
-          class: 'lb-btn' + (x.primary ? ' lb-primary' : '') + (x.danger ? ' lb-danger' : ''),
+          class: `lb-btn${x.primary ? ' lb-primary' : ''}${x.danger ? ' lb-danger' : ''}`,
           ...(x.id ? { id: x.id } : {}),
           onclick: () => close(typeof x.value === 'function' ? x.value() : x.value),
         },
@@ -59,10 +59,8 @@ export function modal(title, body, actions, label) {
   });
 }
 
-// Exercise and layout for a new image page. The layout picker works like
-// Word's insert-table grid: hover to preview, click to choose.
 // The exercise picker for added pages: sections, with their sub-parts indented.
-function exerciseSelect(preselect) {
+export function exerciseSelect(preselect) {
   const seen = new Set(),
     opts = [];
   for (const e of [...state.exercises, { title: GENERAL, label: GENERAL, depth: 0 }]) {
@@ -73,67 +71,6 @@ function exerciseSelect(preselect) {
     opts.push(o);
   }
   return $('select', { class: 'lb-select', 'aria-label': 'Exercise' }, ...opts);
-}
-
-export function askTextPage(preselect) {
-  const select = exerciseSelect(preselect);
-  return modal(
-    'Add text page',
-    [$('p', { class: 'lb-modal-text' }, 'The text goes on a new page at the end.'), $('label', { class: 'lb-field' }, $('span', {}, 'Which exercise is it for?'), select)],
-    [
-      { text: 'Cancel', value: null },
-      { text: 'Add page', primary: true, id: 'lbTextPageOk', value: () => select.value },
-    ],
-  );
-}
-
-// Largest grid on an image page.
-const GRID_MAX = { cols: 3, rows: 6 };
-export function askImagePage(preselect) {
-  const select = exerciseSelect(preselect);
-  let pick = { cols: 1, rows: 1 };
-  const label = $('span', { class: 'lb-grid-label', 'aria-live': 'polite' });
-  const grid = $('div', { class: 'lb-grid', role: 'grid', 'aria-label': 'Images on the page' });
-  const show = (cols, rows) => {
-    for (const cell of grid.children) {
-      cell.classList.toggle('lb-on', +cell.dataset.c <= cols && +cell.dataset.r <= rows);
-      cell.classList.toggle('lb-chosen', +cell.dataset.c === pick.cols && +cell.dataset.r === pick.rows);
-    }
-    const n = cols * rows;
-    label.textContent = `${cols} × ${rows}: ${n} image${n > 1 ? 's' : ''}`;
-  };
-  for (let r = 1; r <= GRID_MAX.rows; r++)
-    for (let c = 1; c <= GRID_MAX.cols; c++) {
-      const cell = $('button', {
-        type: 'button',
-        class: 'lb-grid-cell',
-        id: `lbGrid_${c}x${r}`,
-        'data-c': c,
-        'data-r': r,
-        'aria-label': `${c} across, ${r} down`,
-        onclick: () => {
-          pick = { cols: c, rows: r };
-          show(c, r);
-        },
-      });
-      cell.addEventListener('mouseenter', () => show(c, r));
-      cell.addEventListener('focus', () => show(c, r));
-      grid.append(cell);
-    }
-  grid.addEventListener('mouseleave', () => show(pick.cols, pick.rows));
-  show(1, 1);
-  return modal(
-    'Add image page',
-    [
-      $('p', { class: 'lb-modal-text' }, 'A new page is added at the end with empty image boxes and a box for notes. Add images later by pressing Insert image in a box.'),
-      $('label', { class: 'lb-field' }, $('span', {}, 'Which exercise is it for?'), select),
-      $('div', { class: 'lb-field' }, $('span', {}, 'How many images on the page?'), $('div', { class: 'lb-grid-wrap' }, grid, label)),
-    ],
-    [
-      { text: 'Cancel', value: null },
-      { text: 'Add page', primary: true, id: 'lbExerciseOk', value: () => ({ exercise: select.value, ...pick }) },
-    ],
-  );
 }
 
 export const askConfirm = (title, text, ok, danger = true) =>
@@ -167,7 +104,7 @@ export function askOverflow(items) {
         'button',
         {
           type: 'button',
-          class: `lb-ov-btn ${cls}` + (picked[it.name] === val ? ' lb-on' : ''),
+          class: `lb-ov-btn ${cls}${picked[it.name] === val ? ' lb-on' : ''}`,
           'data-field': it.name,
           'data-choice': val,
           'aria-pressed': String(picked[it.name] === val),
