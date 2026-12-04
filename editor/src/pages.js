@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Adding, editing (atomically in-place with 30 s Undo), and deleting added pages.
-import { degrees, drawImage as opDrawImage, PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRef, PDFStream, PDFString, popGraphicsState, pushGraphicsState, rgb } from 'pdf-lib';
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRef, PDFStream, rgb } from 'pdf-lib';
 import { askAddPage } from './add_page.js';
 import { autosaveNow } from './autosave.js';
 import { config } from './config.js';
 import { askConfirm } from './dialogs.js';
-import { documentBytes, dropPageField, exerciseForPage, markAdded, reopen, transform } from './document.js';
-import { contain } from './images.js';
-import { A4, BLOCK_GAP, layoutPage, MARGIN, MIN_TEXT_H, normalizeChoice, tableHeight } from './layout.js';
+import { documentBytes, dropPageField, exerciseForPage, finishEditing, markAdded, reopen, stampImage, transform, whenIdle } from './document.js';
+import { A4, layoutPage, MARGIN, maxHeadingLines, normalizeChoice } from './layout.js';
 import { app, GENERAL, state } from './state.js';
-import { createFontResolver, drawRuns, fitSize, MIN_PT, wrapLines } from './text.js';
+import { createFontResolver, drawRuns, fitSize, MIN_PT, PAD, wrapLines } from './text.js';
 import { $, toast } from './util.js';
 
 const UNDO_MS = 30000;
@@ -31,13 +30,18 @@ function showEditUndoBar(pageNumber, beforeBytes) {
       type: 'button',
       class: 'lb-btn lb-primary',
       onclick: async () => {
+        undoBtn.disabled = true;
+        if (!(await whenIdle(10000))) {
+          undoBtn.disabled = false;
+          toast('Please wait until saving finishes, then try Undo again.');
+          return;
+        }
         dismissEditUndo();
-        if (state.busy) return;
         state.busy = true;
         document.body.classList.add('lb-busy');
         try {
-          state.opCount++;
           await reopen(beforeBytes);
+          state.opCount++;
           app().pdfViewer.currentPageNumber = Math.min(pageNumber, app().pagesCount);
           await autosaveNow(true);
           toast(`Reverted changes to page ${pageNumber}.`);
@@ -66,7 +70,7 @@ function showEditUndoBar(pageNumber, beforeBytes) {
   );
   const bar = $(
     'div',
-    { id: 'lbEditUndo', class: 'lb-restore lb-undo', role: 'status' },
+    { id: 'lbEditUndo', class: 'lb-undo', role: 'status' },
     $('div', { class: 'lb-restore-text' }, $('strong', {}, `Page ${pageNumber} updated`), $('span', {}, 'Undo within 30 seconds to restore the previous page.')),
     undoBtn,
     closeBtn,
@@ -114,9 +118,9 @@ function fieldBelongsToPage(pl, f, page, annotRefs) {
 }
 
 function logicalKeyForField(name) {
-  let m = /^added_tbl_[^_]+_t(\d+)_r(\d+)_c(\d+)$/.exec(name);
+  let m = /^added_tbl_[^_]+_t([^_]+)_r(\d+)_c(\d+)$/.exec(name);
   if (m) return `tbl:${m[1]}:r${m[2]}:c${m[3]}`;
-  m = /^added_tbl_[^_]+_t(\d+)_h_c(\d+)$/.exec(name);
+  m = /^added_tbl_[^_]+_t([^_]+)_h_c(\d+)$/.exec(name);
   if (m) return `tbl:${m[1]}:h:c${m[2]}`;
   if (/^added_(?:tbl_)?notes_/.test(name)) return 'notes';
   m = /^added_text_[^_]+_(\d+)$/.exec(name);
@@ -184,14 +188,14 @@ function keptKeysForChoice(choice) {
     if (choice.image.notes) keys.add('notes');
   } else if (choice.kind === 'table') {
     keys.add('notes');
-    choice.table.tables.forEach((t, ti) => {
+    for (const t of choice.table.tables) {
       for (let c = 0; c < t.cols; c++) {
-        if (!t.headers[c].trim()) keys.add(`tbl:${ti}:h:c${c}`);
+        if (!t.headers[c].trim()) keys.add(`tbl:${t.id}:h:c${c}`);
         for (let r = 0; r < t.rows; r++) {
-          if (!t.labels[r][c].trim()) keys.add(`tbl:${ti}:r${r}:c${c}`);
+          if (!t.labels[r][c].trim()) keys.add(`tbl:${t.id}:r${r}:c${c}`);
         }
       }
-    });
+    }
   }
   return keys;
 }
@@ -250,33 +254,20 @@ function extractSlotImages(pl, page, info) {
   return out;
 }
 
-function restampExistingImage(pl, page, slot, imgInfo, pageIndex) {
-  const [x1, y1, x2, y2] = slot.rect;
-  const inset = 2;
-  const fit = contain(imgInfo.w, imgInfo.h, x2 - x1 - 2 * inset, y2 - y1 - 2 * inset);
-  const x = x1 + (x2 - x1 - fit.w) / 2;
-  const y = y1 + (y2 - y1 - fit.h) / 2;
-  const ctx = pl.context;
-  const ops = [pushGraphicsState(), ...opDrawImage('Im0', { x: 0, y: 0, width: fit.w, height: fit.h, rotate: degrees(0), xSkew: degrees(0), ySkew: degrees(0) }), popGraphicsState()];
-  const ap = ctx.register(
-    ctx.formXObject(ops, {
-      BBox: [0, 0, fit.w, fit.h],
-      Resources: { XObject: { Im0: imgInfo.imRef } },
-    }),
-  );
-  const annot = ctx.register(
-    ctx.obj({
-      Type: 'Annot',
-      Subtype: 'Stamp',
-      Rect: [x, y, x + fit.w, y + fit.h],
-      F: 4 | 128,
-      NM: PDFString.of(config.slotPrefix + slot.name),
-      Contents: PDFHexString.fromText(`Image for: ${slot.exercise}`),
-      AP: { N: ap },
-    }),
-  );
-  page.node.addAnnot(annot);
-  state.images[`slot:${slot.name}`] = { ...imgInfo.meta, kind: 'slot', slot: slot.name, exercise: slot.exercise, page: pageIndex + 1 };
+function clearPageAssets(pl, page, info) {
+  const annotRefs = pageAnnotRefSet(page);
+  const widgetIds = new Set();
+  for (const f of pl.getForm().getFields()) {
+    if (fieldBelongsToPage(pl, f, page, annotRefs)) {
+      widgetIds.add(f.getName());
+      dropPageField(pl, f);
+    }
+  }
+  for (const id of widgetIds) delete state.images[`page:${id}`];
+  if (info.id) {
+    for (const s of state.slots.filter((slot) => slot.pageId === info.id)) delete state.images[`slot:${s.name}`];
+    state.slots = state.slots.filter((s) => s.pageId !== info.id);
+  }
 }
 
 function copyLooseAnnotations(pl, oldPage, newPage) {
@@ -329,19 +320,30 @@ function drawTableBlock(pl, page, block, pageId, chains, oldValues) {
     if (cell.isLabel) {
       const chain = cell.isHeader ? chains.serifChain : chains.regChain;
       const clean = chain.sanitize(cell.text).replace(/\r\n?/g, '\n');
-      const maxLines = !cell.isHeader && block.largeRows ? 2 : 1;
-      const size = fitSize(chain, clean, maxLines > 1, cell.box.w, cell.box.h, 9) || MIN_PT;
-      const lines = (maxLines > 1 ? wrapLines(clean, chain, size, cell.box.w) : [clean.replaceAll('\n', ' ')]).slice(0, maxLines);
-      const startY = maxLines > 1 && lines.length > 1 ? cell.y + cell.h - 4 - size * 0.85 : cell.y + (cell.h - size * 0.72) / 2;
+      const multi = !cell.isHeader && block.largeRows;
+      const availW = cell.box.w - 2 * PAD;
+      const size = fitSize(chain, clean, multi, cell.box.w, cell.box.h, 9) || MIN_PT;
+      let lines;
+      if (multi) {
+        lines = wrapLines(clean, chain, size, availW).slice(0, 2);
+      } else {
+        let single = clean.replaceAll('\n', ' ');
+        if (chain.widthOfTextAtSize(single, size) > availW) {
+          while (single.length > 1 && chain.widthOfTextAtSize(`${single}…`, size) > availW) single = single.slice(0, -1);
+          single = `${single.trimEnd()}…`;
+        }
+        lines = [single];
+      }
+      const startY = multi && lines.length > 1 ? cell.y + cell.h - 4 - size * 0.85 : cell.y + (cell.h - size * 0.72) / 2;
       lines.forEach((ln, li) => {
-        if (ln) drawRuns(page, chain, ln, { x: cell.box.x, y: startY - li * size * 1.2, size });
+        if (ln) drawRuns(page, chain, ln, { x: cell.box.x + (multi ? PAD : 0), y: startY - li * size * 1.2, size });
       });
     } else {
-      const fname = cell.isHeader ? `added_tbl_${pageId}_t${block.index}_h_c${cell.c}` : `added_tbl_${pageId}_t${block.index}_r${cell.bodyRow}_c${cell.c}`;
-      const lkey = cell.isHeader ? `tbl:${block.index}:h:c${cell.c}` : `tbl:${block.index}:r${cell.bodyRow}:c${cell.c}`;
+      const fname = cell.isHeader ? `added_tbl_${pageId}_t${block.id}_h_c${cell.c}` : `added_tbl_${pageId}_t${block.id}_r${cell.bodyRow}_c${cell.c}`;
+      const lkey = cell.isHeader ? `tbl:${block.id}:h:c${cell.c}` : `tbl:${block.id}:r${cell.bodyRow}:c${cell.c}`;
       const field = pl.getForm().createTextField(fname);
-      field.enableMultiline();
-      if (block.largeRows && !cell.isHeader) field.disableScrolling();
+      if (block.largeRows && !cell.isHeader) field.enableMultiline();
+      field.disableScrolling();
       field.addToPage(page, {
         x: cell.box.x,
         y: cell.box.y,
@@ -367,8 +369,7 @@ async function renderPageContent(pl, page, rawChoice, pageId, { pageIndex, oldVa
   const cleanTitle = chains.boldChain.sanitize(kindTitle);
   let headingLines = wrapLines(cleanTitle, chains.boldChain, 12, W - 2 * MARGIN);
   if (cfg.kind === 'table') {
-    const tablesH = cfg.table.tables.reduce((sum, t) => sum + tableHeight(t), 0);
-    const maxHead = Math.max(1, Math.floor((H - 2 * MARGIN - 26 - tablesH - cfg.table.tables.length * BLOCK_GAP - MIN_TEXT_H) / 15));
+    const maxHead = maxHeadingLines(cfg.table.tables, { width: W, height: H, margin: MARGIN });
     if (headingLines.length > maxHead) {
       headingLines = headingLines.slice(0, maxHead);
       headingLines[maxHead - 1] = `${headingLines[maxHead - 1].slice(0, -1)}…`;
@@ -389,7 +390,7 @@ async function renderPageContent(pl, page, rawChoice, pageId, { pageIndex, oldVa
         const slot = { name: `${pageId}_r${s.row + 1}c${s.col + 1}`, pageId, rect: [s.x, s.y, s.x + s.w, s.y + s.h], exercise: cfg.exercise };
         state.slots.push(slot);
         const oldImg = oldSlotImages?.get(`${s.row},${s.col}`);
-        if (oldImg) restampExistingImage(pl, page, slot, oldImg, pageIndex);
+        if (oldImg) await stampImage(pl, page, slot, oldImg, pageIndex);
       }
     } else if (b.kind === 'label') {
       drawRuns(page, chains.boldChain, b.text, { x: b.x, y: b.y, size: b.size });
@@ -438,19 +439,23 @@ export async function addPage() {
 }
 
 export async function editCurrentPage() {
+  if (state.busy) return;
   const a = app();
   const n = a.pdfViewer.currentPageNumber;
   const pageIndex = n - 1;
   const info = state.pageInfo[pageIndex];
   if (!info?.added) return;
 
-  const active = document.activeElement;
-  if (active?.closest?.('.annotationLayer')) active.blur?.();
-  a.pdfViewer._layerProperties?.annotationEditorUIManager?.endCurrentEditing?.();
+  finishEditing(true);
 
   const beforeBytes = await documentBytes(a.pdfDocument);
-  const probePl = await PDFDocument.load(beforeBytes, { updateMetadata: false });
-  const { initial, oldValues, filledSlots } = inspectPageData(probePl, pageIndex, info);
+  let initial;
+  let oldValues;
+  let filledSlots;
+  {
+    const probePl = await PDFDocument.load(beforeBytes, { updateMetadata: false });
+    ({ initial, oldValues, filledSlots } = inspectPageData(probePl, pageIndex, info));
+  }
 
   const newChoice = await askAddPage({
     preselect: initial.exercise,
@@ -462,24 +467,11 @@ export async function editCurrentPage() {
 
   const ok = await transform(async (pl) => {
     const oldPage = pl.getPage(pageIndex);
-    const annotRefs = pageAnnotRefSet(oldPage);
     const liveData = inspectPageData(pl, pageIndex, info);
     const oldSlotImages = extractSlotImages(pl, oldPage, info);
     const newPage = pl.insertPage(pageIndex, [A4.width, A4.height]);
     copyLooseAnnotations(pl, oldPage, newPage);
-
-    const widgetIds = new Set();
-    for (const f of pl.getForm().getFields()) {
-      if (fieldBelongsToPage(pl, f, oldPage, annotRefs)) {
-        widgetIds.add(f.getName());
-        dropPageField(pl, f);
-      }
-    }
-    for (const id of widgetIds) delete state.images[`page:${id}`];
-    if (info.id) {
-      for (const s of state.slots.filter((slot) => slot.pageId === info.id)) delete state.images[`slot:${s.name}`];
-      state.slots = state.slots.filter((s) => s.pageId !== info.id);
-    }
+    clearPageAssets(pl, oldPage, info);
 
     const pageId = info.id || newPageId();
     await renderPageContent(pl, newPage, newChoice, pageId, {
@@ -501,22 +493,8 @@ export async function deleteCurrentPage() {
   if (!(await askConfirm(`Delete page ${n}?`, 'This page and everything on it will be removed.', 'Delete page'))) return;
   await transform(
     async (pl) => {
-      // drop metadata of an image page's notes field on this page
-      const page = pl.getPage(n - 1);
-      const annotRefs = pageAnnotRefSet(page);
-      const widgetIds = new Set();
-      for (const f of pl.getForm().getFields()) {
-        if (fieldBelongsToPage(pl, f, page, annotRefs)) {
-          widgetIds.add(f.getName());
-          dropPageField(pl, f);
-        }
-      }
-      for (const id of widgetIds) delete state.images[`page:${id}`];
-      if (info.id) {
-        // image boxes on this page, and their images
-        for (const s of state.slots.filter((slot) => slot.pageId === info.id)) delete state.images[`slot:${s.name}`];
-        state.slots = state.slots.filter((s) => s.pageId !== info.id);
-      }
+      // drop metadata of an image page's notes field and any slots on this page
+      clearPageAssets(pl, pl.getPage(n - 1), info);
       pl.removePage(n - 1);
     },
     Math.max(1, n - 1),

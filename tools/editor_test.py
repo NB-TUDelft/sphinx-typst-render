@@ -532,8 +532,8 @@ def check_editing_flows(pg, cov, record):
     pages = pg.evaluate(PAGE_COUNT_JS)
     pg.click("#lbAddPage")
     pg.click("#lbTabText")
-    # A sub-part's title has a ›, Greek, and CJK: the bundled font fallback chain keeps all of them.
-    pg.eval_on_selector(".lb-modal select", "s => { s.selectedOptions[0].value = 'Exercise 1 › 1.1 Probe – α 中'; }")
+    # A sub-part's title has ›, – , Greek, subscript, and extended Latin: LiberationSans + NotoSans keep all of them.
+    pg.eval_on_selector(".lb-modal select", "s => { s.selectedOptions[0].value = 'Exercise 1 › 1.1 Probe – α ₀ ệ'; }")
     pg.click(ADD_PAGE_OK)
     pg.wait_for_function(IDLE_PAGES_JS, arg=pages + 1, timeout=30000)
     added = pg.evaluate("window.typstRenderEditor.state().pageInfo.at(-1)")
@@ -546,10 +546,10 @@ def check_editing_flows(pg, cov, record):
     text_layer = f'.page[data-page-number="{pages + 1}"] .textLayer'
     pg.wait_for_function("(sel) => document.querySelector(sel)?.textContent.includes('Text for')", arg=text_layer)
     heading = pg.eval_on_selector(text_layer, "t => t.textContent")
-    record("22a_heading_keeps_font_characters", "Text for: Exercise 1 › 1.1 Probe – α 中" in heading, repr(heading))
+    record("22a_heading_keeps_font_characters", "Text for: Exercise 1 › 1.1 Probe – α ₀ ệ" in heading, repr(heading))
     added_field = f'.page[data-page-number="{pages + 1}"] .annotationLayer textarea'
     pg.wait_for_selector(added_field, state="attached", timeout=10000)
-    pg.fill(added_field, "Edited Ω μ 中文")
+    pg.fill(added_field, "Edited Ω μ ₀₁₂")
     pg.keyboard.press("Tab")
     time.sleep(0.2)
     pg.click("#lbDeletePage")
@@ -725,15 +725,19 @@ def check_add_edit_table_and_fonts(pg, cov, record, out, png_path):
     pg.click("#lbTableAdd")
     pg.click("#lbTableTab_0")
     pg.click("#lbTableLarge")
-    # Type into header and multiple columns (R1/R2), checking live pop-up and auto-width.
+    # Type into header and multiple columns (R1/R2), checking live pop-up, hard-stop, and auto-width.
     h0 = '.lb-ap-tb[data-t="0"] [data-r="h"][data-c="0"] .lb-ap-inp'
     h1 = '.lb-ap-tb[data-t="0"] [data-r="h"][data-c="1"] .lb-ap-inp'
     r0c0 = '.lb-ap-tb[data-t="0"] [data-r="0"][data-c="0"] .lb-ap-inp'
     r0c2 = '.lb-ap-tb[data-t="0"] [data-r="0"][data-c="2"] .lb-ap-inp'
+    pg.fill(h0, "W" * 200)
+    preview_stopped = len(pg.input_value(h0)) < 200 and "Cell is full" in (
+        pg.evaluate("document.querySelector('.lb-ap-tip')?.textContent ?? ''")
+    )
     pg.fill(h0, "R1")
     tip_ok = pg.evaluate("!!document.querySelector('.lb-ap-tip')")
     pg.fill(h1, "Measured voltage across resistor (mV)")
-    pg.fill(r0c0, "Low pass 中文")
+    pg.fill(r0c0, "Low pass ₀")
     pg.fill(r0c2, "mV")
     r1r2_ok = pg.evaluate("""() => {
         const w0 = document.querySelector('.lb-ap-tb[data-t="0"] [data-r="h"][data-c="0"]').getBoundingClientRect().width;
@@ -743,7 +747,11 @@ def check_add_edit_table_and_fonts(pg, cov, record, out, png_path):
         const c2Filled = document.querySelector('.lb-ap-tb[data-t="0"] [data-r="0"][data-c="2"]').classList.contains('lb-ap-label');
         return w1 > w0 && c0Filled && c1Blank && c2Filled;
     }""")
-    record("44a_table_r1_r2_and_auto_width", tip_ok and r1r2_ok, f"tip={tip_ok}, r1r2={r1r2_ok}")
+    record(
+        "44a_table_r1_r2_and_auto_width",
+        tip_ok and preview_stopped and r1r2_ok,
+        f"tip={tip_ok}, stopped={preview_stopped}, r1r2={r1r2_ok}",
+    )
 
     # Clicking table 2 in preview selects Table 2 tab; long exercise title trims rows cleanly.
     pg.click('.lb-ap-tb[data-t="1"]')
@@ -770,7 +778,7 @@ def check_add_edit_table_and_fonts(pg, cov, record, out, png_path):
         f"clean={check_clean}, back_kept={back_kept}",
     )
 
-    # Large-row DoNotScroll: 2-line cap + live ~N characters left hint + skipped in overflow dialog.
+    # Large-row DoNotScroll: 2-line cap (keeping line 2 across '.!?') + regular 1-line no-scroll + live hint.
     tbl_page = pages_before + 1
     pg.wait_for_selector(
         f'.page[data-page-number="{tbl_page}"] .annotationLayer textarea', state="attached", timeout=15000
@@ -779,46 +787,66 @@ def check_add_edit_table_and_fonts(pg, cov, record, out, png_path):
         "n => [...document.querySelectorAll(`.page[data-page-number='${n}'] .annotationLayer textarea`)].find(t => t.name.includes('_t0_r0_c1'))?.name",
         tbl_page,
     )
+    small_cell = pg.evaluate(
+        "n => [...document.querySelectorAll(`.page[data-page-number='${n}'] .annotationLayer input`)].find(t => t.name.includes('_t1_r0_c0'))?.name",
+        tbl_page,
+    )
     pg.wait_for_function(
-        "name => document.querySelector(`[name='${name}']`)?.dataset.lbHint === '1'",
-        arg=fill_name,
+        "([a, b]) => document.querySelector(`[name='${a}']`)?.dataset.lbHint === '1' && document.querySelector(`[name='${b}']`)?.dataset.lbHint === '1'",
+        arg=[fill_name, small_cell],
         timeout=15000,
     )
-    pg.fill(f'[name="{fill_name}"]', "word " * 40)
+    sentence_overflow = "1.2 V. " + "ab " * 45
+    pg.fill(f'[name="{fill_name}"]', sentence_overflow)
     capped_val = field_value(pg, fill_name)
     hint_after_cap = pg.evaluate("document.querySelector('.lb-hint')?.textContent ?? ''")
+    fits_box = pg.evaluate(
+        "name => { const el = document.querySelector(`[name='${name}']`); return { ok: el.scrollHeight <= el.clientHeight + 2, sh: el.scrollHeight, ch: el.clientHeight }; }",
+        fill_name,
+    )
     no_yellow = pg.evaluate(
         "n => document.querySelectorAll(`.page[data-page-number='${n}'] .lb-mirror mark`).length === 0",
         tbl_page,
     )
+    pg.fill(f'[name="{small_cell}"]', "W" * 100)
+    small_val = field_value(pg, small_cell)
+    small_hint = pg.evaluate("document.querySelector('.lb-hint')?.textContent ?? ''")
     record(
         "45_large_row_donotscroll_and_hint",
-        len(capped_val) < len("word " * 40)
+        len("1.2 V. ") + 5 < len(capped_val) < len(sentence_overflow)
+        and "1.2 V." in capped_val
+        and fits_box["ok"]
         and no_yellow
-        and ("characters left" in hint_after_cap or "box is full" in hint_after_cap),
-        f"len={len(capped_val)}, no_yellow={no_yellow}, hint={hint_after_cap!r}",
+        and ("characters left" in hint_after_cap or "box is full" in hint_after_cap)
+        and 0 < len(small_val) < 100
+        and ("characters left" in small_hint or "box is full" in small_hint),
+        f"len={len(capped_val)}, fits={fits_box}, small_len={len(small_val)}, hint={hint_after_cap!r}",
     )
 
-    # Noto Sans + CJK export: DoNotScroll skipped in overflow, CJK + extended Latin extracted intact,
-    # and liveFont() lazily loads LbNoto when typing extended Latin like 'ệ'.
-    set_field(pg, fill_name, "Hello αΩ ệ 中文日本語한국어")
+    # Noto Sans export: DoNotScroll skipped in overflow, Liberation+Noto glyphs intact, unsupported CJK -> '?',
+    # and liveFont() lazily loads LbNoto when typing extended glyphs like 'ệ'.
+    set_field(pg, fill_name, "Hello αΩ ệ ₀₁₂ БДЖ 中")
+    set_field(pg, small_cell, "Keep table 2 answer")
     noto_loaded = pg.evaluate("[...document.fonts].some(f => f.family === 'LbNoto' && f.status === 'loaded')")
     record("45b_noto_face_loaded_for_extended_latin", noto_loaded, f"noto_loaded={noto_loaded}")
     notes_name = pg.evaluate(
         "n => [...document.querySelectorAll(`.page[data-page-number='${n}'] .annotationLayer textarea`)].find(t => t.name.startsWith('added_tbl_notes_'))?.name",
         tbl_page,
     )
-    set_field(pg, notes_name, "Notes ệ 中文")
+    set_field(pg, notes_name, "Notes ệ ₀₁₂")
     res = pg.evaluate(EXPORT_JS, "overflow")
     exp = base64.b64decode(res["b64"])
+    table_export_path = out / "table_export.pdf"
+    table_export_path.write_bytes(exp)
     r = PdfReader(io.BytesIO(exp))
     tbl_text = r.pages[tbl_page - 1].extract_text()
     donotscroll_skipped = fill_name not in [i["name"] for i in res["asked"]]
     record(
         "46_noto_cjk_export_and_skip_donotscroll",
         donotscroll_skipped
-        and "Hello αΩ ệ 中文日本語한국어" in tbl_text
-        and "Notes ệ 中文" in tbl_text
+        and "Hello αΩ ệ ₀₁₂ БДЖ ?" in tbl_text
+        and "Keep table 2 answer" in tbl_text
+        and "Notes ệ ₀₁₂" in tbl_text
         and "Measured voltage" in tbl_text,
         f"skipped={donotscroll_skipped}",
     )
@@ -881,6 +909,22 @@ def check_add_edit_table_and_fonts(pg, cov, record, out, png_path):
     )
     record("47a_edit_image_lossless_and_undo", img_kept and notes_kept, f"img_kept={img_kept}, notes_kept={notes_kept}")
 
+    # Add a Text page with typed text so both legacy image and text pages are tested below.
+    pages_with_img = pg.evaluate(PAGE_COUNT_JS)
+    pg.click("#lbAddPage")
+    pg.click("#lbTabText")
+    pg.click(ADD_PAGE_OK)
+    pg.wait_for_function(IDLE_PAGES_JS, arg=pages_with_img + 1, timeout=30000)
+    legacy_text_page = pages_with_img + 1
+    pg.wait_for_selector(
+        f'.page[data-page-number="{legacy_text_page}"] .annotationLayer textarea', state="attached", timeout=15000
+    )
+    legacy_text_field = pg.evaluate(
+        "n => document.querySelector(`.page[data-page-number='${n}'] .annotationLayer textarea`)?.name",
+        legacy_text_page,
+    )
+    set_field(pg, legacy_text_field, "Keep legacy text")
+
     exp_full = base64.b64decode(pg.evaluate(EXPORT_JS, "overflow")["b64"])
 
     # Edit table page with overwrite warning when converting a filled cell into a fixed label.
@@ -900,6 +944,22 @@ def check_add_edit_table_and_fonts(pg, cov, record, out, png_path):
     pg.click("#lbEditUndoClose")
     undo_closed = not pg.query_selector("#lbEditUndo")
     record("47b_edit_table_warns_and_undo_dismisses", undo_closed, "warning confirmed and x dismissed undo")
+
+    # Deleting Table 1 on a 2-table page keeps Table 2's filled answer ("Keep table 2 answer") intact.
+    pg.click("#lbEditPage")
+    pg.wait_for_selector("#lbTableDel_0", state="visible")
+    pg.click("#lbTableDel_0")
+    pg.click(ADD_PAGE_OK)
+    pg.click("#lbAddPageConfirm")
+    pg.wait_for_selector("#lbEditUndoBtn", state="visible", timeout=30000)
+    t2_kept = field_value(pg, small_cell) == "Keep table 2 answer"
+    pg.click("#lbEditUndoBtn")
+    pg.wait_for_function(
+        "n => !document.body.classList.contains('lb-busy') && window.typstRenderEditor.state().pageInfo[n - 1]?.layout?.table?.tables?.length === 2",
+        arg=tbl_page,
+        timeout=30000,
+    )
+    record("47e_edit_delete_table1_keeps_table2_answers", t2_kept, f"table2_kept={t2_kept}")
 
     # Typing in a field auto-dismisses the 30s edit Undo bar.
     pg.click("#lbEditPage")
@@ -950,7 +1010,38 @@ def check_add_edit_table_and_fonts(pg, cov, record, out, png_path):
     )
     record("47d_edit_keeps_ink_drawing", ink_kept, f"ink_kept={ink_kept}")
 
-    # Backward compatibility: a pre-1.1.5 added image page (no LogbookPageLayout key) still opens and edits.
+    # Reopening exported table PDF on a clean browser unparks its form fields and preserves LogbookPageLayout.
+    cov.save()
+    pg.evaluate("""() => new Promise((res, rej) => {
+        const r = indexedDB.open('typst-render-editor', 1);
+        r.onsuccess = () => {
+            const db = r.result;
+            const tx = db.transaction('autosave', 'readwrite');
+            tx.objectStore('autosave').delete('sheet');
+            tx.oncomplete = () => { db.close(); res(true); };
+            tx.onerror = () => rej(tx.error);
+        };
+        r.onerror = () => rej(r.error);
+    })""")
+    pg.goto(pg.url.split("?")[0] + "?file=../../table_export.pdf")
+    wait_editor(pg)
+    pg.fill("#lbPageNumber", str(tbl_page))
+    pg.keyboard.press("Tab")
+    pg.wait_for_function(
+        "n => Number(document.getElementById('lbPageNumber').value) === n", arg=tbl_page, timeout=10000
+    )
+    pg.wait_for_selector(
+        f'.page[data-page-number="{tbl_page}"] .annotationLayer textarea', state="attached", timeout=15000
+    )
+    v_fill = field_value(pg, fill_name)
+    v_small = field_value(pg, small_cell)
+    t_len = pg.evaluate(
+        "n => window.typstRenderEditor.state().pageInfo[n - 1]?.layout?.table?.tables?.length", tbl_page
+    )
+    reopen_tbl_ok = v_fill == "Hello αΩ ệ ₀₁₂ БДЖ 中" and v_small == "Keep table 2 answer" and t_len == 2
+    record("46b_table_export_reopen_roundtrip", reopen_tbl_ok, f"fill={v_fill!r}, small={v_small!r}, t_len={t_len}")
+
+    # Backward compatibility: pre-1.1.5 image and text pages (no LogbookPageLayout key) reopen, edit, and keep answers.
     from pypdf import PdfWriter
 
     writer = PdfWriter(io.BytesIO(exp_full))
@@ -961,6 +1052,17 @@ def check_add_edit_table_and_fonts(pg, cov, record, out, png_path):
     writer.write(buf)
     (out / "legacy_compat.pdf").write_bytes(buf.getvalue())
     cov.save()
+    pg.evaluate("""() => new Promise((res, rej) => {
+        const r = indexedDB.open('typst-render-editor', 1);
+        r.onsuccess = () => {
+            const db = r.result;
+            const tx = db.transaction('autosave', 'readwrite');
+            tx.objectStore('autosave').delete('sheet');
+            tx.oncomplete = () => { db.close(); res(true); };
+            tx.onerror = () => rej(tx.error);
+        };
+        r.onerror = () => rej(r.error);
+    })""")
     pg.goto(pg.url.split("?")[0] + "?file=../../legacy_compat.pdf")
     wait_editor(pg)
     pg.fill("#lbPageNumber", str(img_page_num))
@@ -971,10 +1073,23 @@ def check_add_edit_table_and_fonts(pg, cov, record, out, png_path):
     pg.click("#lbEditPage")
     pg.wait_for_selector("#lbGrid_1x1.lb-chosen", state="visible")
     pg.click("#lbAddPageCancel")
+    img_legacy_val = field_value(pg, img_notes)
+    pg.fill("#lbPageNumber", str(legacy_text_page))
+    pg.keyboard.press("Tab")
+    pg.wait_for_function(
+        "n => Number(document.getElementById('lbPageNumber').value) === n", arg=legacy_text_page, timeout=10000
+    )
+    pg.click("#lbEditPage")
+    pg.wait_for_selector("#lbTabText.lb-on", state="visible")
+    text_cnt = pg.inner_text("#lbTextCountVal")
+    pg.click("#lbAddPageOk")
+    pg.wait_for_selector("#lbEditUndoClose", state="visible", timeout=30000)
+    pg.click("#lbEditUndoClose")
+    txt_legacy_val = field_value(pg, legacy_text_field)
     record(
         "48_backward_compat_legacy_page",
-        True,
-        "opened and reconstructed pre-1.1.5 image page without LogbookPageLayout",
+        img_legacy_val == "Keep my photo notes" and text_cnt == "1" and txt_legacy_val == "Keep legacy text",
+        f"img={img_legacy_val!r}, text_cnt={text_cnt!r}, text={txt_legacy_val!r}",
     )
     # Return to the main sheet for reload checks.
     cov.save()
@@ -1231,13 +1346,13 @@ def check_reloads(pg, cov, record, version_file):
 
         # Wheel/scroll activity resets the visible-tab idle timer before reload.
         deploy("99.0.9")
-        pg.evaluate("window.typstRenderEditor.checkForUpdate({ idleMs: 1200 })")
+        pg.evaluate("window.typstRenderEditor.checkForUpdate({ idleMs: 2000 })")
         pg.wait_for_selector("#lbUpdate", state="visible", timeout=10000)
         time.sleep(0.6)
         pg.evaluate(
             "document.getElementById('viewerContainer').dispatchEvent(new WheelEvent('wheel', { deltaY: 20, bubbles: true }))"
         )
-        time.sleep(0.75)
+        time.sleep(1.5)
         still_before_idle = bool(pg.query_selector("#lbUpdate"))
         cov.save()
         with pg.expect_navigation(timeout=30000):
@@ -1248,6 +1363,31 @@ def check_reloads(pg, cov, record, version_file):
             "49g_wheel_resets_idle_and_reloads",
             still_before_idle and "99.0.9" in toast,
             f"stayed before idle={still_before_idle}; {toast!r}",
+        )
+
+        # Edit Undo bar survives #lbUpdate showing and blocks auto-reload while open.
+        undo_before = pg.evaluate(PAGE_COUNT_JS)
+        pg.click("#lbAddPage")
+        pg.click("#lbTabText")
+        pg.click(ADD_PAGE_OK)
+        pg.wait_for_function(IDLE_PAGES_JS, arg=undo_before + 1, timeout=30000)
+        pg.click("#lbEditPage")
+        pg.wait_for_selector(ADD_PAGE_OK, state="visible")
+        pg.click(ADD_PAGE_OK)
+        pg.wait_for_selector("#lbEditUndoBtn", state="visible", timeout=30000)
+        deploy("99.0.8b", bundle=False)
+        pg.evaluate("window.typstRenderEditor.checkForUpdate({ idleMs: 100 })")
+        pg.wait_for_selector("#lbUpdate", state="visible", timeout=10000)
+        time.sleep(0.35)
+        undo_survived = bool(pg.query_selector("#lbEditUndo")) and "99.0.8b" not in (
+            pg.evaluate("document.body.innerText") or ""
+        )
+        pg.evaluate("document.getElementById('lbUpdateClose')?.click()")
+        pg.click("#lbEditUndoClose")
+        record(
+            "49h_undo_bar_survives_update_bar_and_blocks_reload",
+            undo_survived,
+            "Undo bar stayed open and deferred auto-reload",
         )
 
         # Blocked sessionStorage aborts auto-reload so stale cached viewer.html cannot loop.

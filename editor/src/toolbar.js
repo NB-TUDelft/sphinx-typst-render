@@ -10,18 +10,11 @@ import { buildSidebar, setSidebar, side } from './sidebar.js';
 import { app, state, ui } from './state.js';
 import { bindBadge } from './status.js';
 import { idb, PREV, saveKeyOf } from './storage.js';
-import { $, toast } from './util.js';
+import { $, svgIcon, toast } from './util.js';
 
 const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 
-function svgIcon(path) {
-  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  s.setAttribute('viewBox', '0 0 16 16');
-  s.setAttribute('aria-hidden', 'true');
-  s.innerHTML = path;
-  return s;
-}
 const S = 'fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"';
 const ICONS = {
   prev: `<path ${S} d="M12.5 4.5 7 10l5.5 5.5"/>`,
@@ -38,11 +31,7 @@ const ICONS = {
   pages: `<rect ${S} x="3" y="3.5" width="14" height="13" rx="1.5"/><path ${S} d="M7.5 3.5v13"/>`,
   more: '<circle cx="5" cy="10" r="1.4" fill="currentColor"/><circle cx="10" cy="10" r="1.4" fill="currentColor"/><circle cx="15" cy="10" r="1.4" fill="currentColor"/>',
 };
-const icon = (name) => {
-  const s = svgIcon(ICONS[name]);
-  s.setAttribute('viewBox', '0 0 20 20');
-  return s;
-};
+const icon = (name) => svgIcon(ICONS[name]);
 
 // pdf.js editor modes and their parameters (see AnnotationEditorType / ParamsType in pdf.mjs)
 // Only Select and Draw: free text boxes, highlights and stamps put loose
@@ -353,7 +342,7 @@ export function syncTitle() {
   document.title = `${name} · ${config.brand ? config.brand + ' ' : ''}${config.noun}`;
 }
 
-export function updateDeleteButton() {
+export function updatePageButtons() {
   syncPage();
   const info = state.pageInfo[app().pdfViewer.currentPageNumber - 1];
   const isAdded = !!info?.added;

@@ -1,41 +1,43 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Text in form fields and added pages: font fallback chains, line wrapping,
 // fitting rules and multi-run drawing shared by export, pages and live hints.
-import { beginText, endText, popGraphicsState, pushGraphicsState, rgb, setFillingColor, setFontAndSize, setTextMatrix, showText, StandardFonts } from 'pdf-lib';
+import { beginText, endText, popGraphicsState, pushGraphicsState, rgb, StandardFonts, setFillingColor, setFontAndSize, setTextMatrix, showText } from 'pdf-lib';
 import { assetUrl } from './viewer.js';
 
 // Fonts are fetched lazily and cached by path. Regular and Bold start with
-// Liberation Sans (Latin, Greek, Cyrillic) and fall back to Noto Sans then
-// Noto Sans CJK only when text uses characters earlier tiers lack. Table
-// headers start with TimesRomanBold (WinAnsi) before falling back the same way.
+// Liberation Sans (Latin, Greek, math, Cyrillic) and fall back to Noto Sans
+// only when text uses characters Liberation Sans lacks. Table headers start
+// with TimesRomanBold (WinAnsi) before falling back the same way.
 const FONT_ASSETS = {
   'lib-reg': 'pdfjs/standard_fonts/LiberationSans-Regular.ttf',
   'lib-bold': 'pdfjs/standard_fonts/LiberationSans-Bold.ttf',
   'noto-reg': 'fonts/NotoSans-Regular.ttf',
   'noto-bold': 'fonts/NotoSans-Bold.ttf',
-  'cjk-reg': 'fonts/NotoSansCJK-Regular.otf',
 };
 const CHAIN_TIERS = {
-  regular: ['lib-reg', 'noto-reg', 'cjk-reg'],
-  bold: ['lib-bold', 'noto-bold', 'cjk-reg'],
-  serifBold: ['times-bold', 'lib-bold', 'noto-bold', 'cjk-reg'],
+  regular: ['lib-reg', 'noto-reg'],
+  bold: ['lib-bold', 'noto-bold'],
+  serifBold: ['times-bold', 'lib-bold', 'noto-bold'],
 };
 
 const fontCache = new Map();
 export function loadFontAsset(relPath) {
   if (!fontCache.has(relPath)) {
-    const p = fetch(assetUrl(relPath)).then((r) => {
-      if (!r.ok) throw new Error(`could not load font ${relPath}`);
-      return r.arrayBuffer();
-    });
+    const p = fetch(assetUrl(relPath))
+      .then((r) => {
+        if (!r.ok) throw new Error(`could not load font ${relPath}`);
+        return r.arrayBuffer();
+      })
+      .catch((err) => {
+        fontCache.delete(relPath);
+        throw err;
+      });
     fontCache.set(relPath, p);
   }
   return fontCache.get(relPath);
 }
 export const loadFieldFont = () => loadFontAsset(FONT_ASSETS['lib-reg']);
-export const loadHeadingFont = () => loadFontAsset(FONT_ASSETS['lib-bold']);
 export const loadNotoRegular = () => loadFontAsset(FONT_ASSETS['noto-reg']);
-export const loadNotoCjk = () => loadFontAsset(FONT_ASSETS['cjk-reg']);
 
 // fontkit embeds TrueType/OpenType fonts. Nothing else needs it, so the build
 // splits it into a chunk of its own that loads on first use.
@@ -135,6 +137,17 @@ export function createFontResolver(pl) {
   };
 }
 
+const pageRunFontKeys = new WeakMap();
+function runFontKey(page, font) {
+  let byFont = pageRunFontKeys.get(page);
+  if (!byFont) {
+    byFont = new Map();
+    pageRunFontKeys.set(page, byFont);
+  }
+  if (!byFont.has(font)) byFont.set(font, page.node.newFontDictionary(font.name, font.ref));
+  return byFont.get(font);
+}
+
 export function drawRuns(page, chain, line, { x, y, size, color }) {
   const runs = chain.splitRuns(line).filter((r) => r.text);
   if (!runs.length) return;
@@ -148,7 +161,7 @@ export function drawRuns(page, chain, line, { x, y, size, color }) {
     setFillingColor(c),
     beginText(),
     setTextMatrix(1, 0, 0, 1, x, y),
-    ...runs.flatMap((run) => [setFontAndSize(page.node.newFontDictionary(run.font.name, run.font.ref), size), showText(run.font.encodeText(run.text))]),
+    ...runs.flatMap((run) => [setFontAndSize(runFontKey(page, run.font), size), showText(run.font.encodeText(run.text))]),
     endText(),
     popGraphicsState(),
   );

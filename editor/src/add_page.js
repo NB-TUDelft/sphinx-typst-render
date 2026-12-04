@@ -1,35 +1,35 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Two-pane Add/Edit page dialog with live to-scale preview from layout.js.
-import { askConfirm, exerciseSelect } from './dialogs.js';
+import { askConfirm, exerciseSelect, trapFocus } from './dialogs.js';
+import { liveFont } from './hints.js';
 import {
   A4,
+  BODY_ROW_H,
+  CELL_INSET,
   canAddTable,
   computeColumnWidths,
   defaultChoice,
   defaultTable,
   estimateHeadingLines,
+  HEADER_ROW_H,
   IMAGE_CMAX,
   IMAGE_RMAX,
+  LARGE_ROW_H,
   layoutPage,
   MARGIN,
+  maxHeadingLines,
   maxRowsForTable,
+  nextTableId,
   normalizeChoice,
   TABLE_CMAX,
   TABLE_CMIN,
   TEXT_MAX,
 } from './layout.js';
-import { $ } from './util.js';
+import { fitSize } from './text.js';
+import { $, svgIcon } from './util.js';
 
 const CELL_TIP = 'Typed text becomes a fixed label on the page (leave blank for a fill-in box).';
-
-const svgIcon = (paths, cls = '') => {
-  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  s.setAttribute('viewBox', '0 0 20 20');
-  s.setAttribute('aria-hidden', 'true');
-  if (cls) s.setAttribute('class', cls);
-  s.innerHTML = paths;
-  return s;
-};
+const CELL_FULL_TIP = 'Cell is full. Shorten the text or make room.';
 
 const STROKE = 'fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"';
 const TAB_ICONS = {
@@ -57,7 +57,47 @@ function stepper(label, id, value, lo, hi, onStep) {
   return $('div', { class: 'lb-ap-row' }, $('span', {}, label), $('span', { class: 'lb-ap-st' }, minus, $('span', { id: `${id}Val` }, String(value)), plus));
 }
 
-const headingOpts = (ctx) => ({ headingLines: estimateHeadingLines(ctx.s.kind, ctx.s.exercise) });
+const headingOpts = (ctx) => {
+  const raw = estimateHeadingLines(ctx.s.kind, ctx.s.exercise);
+  const cap = ctx.s.kind === 'table' ? maxHeadingLines(ctx.s.table.tables) : raw;
+  return { headingLines: Math.min(raw, cap) };
+};
+
+function tableLabelsFit(t, widths, font) {
+  if (!font) return true;
+  const headerH = HEADER_ROW_H - 2 * CELL_INSET;
+  const bodyH = (t.largeRows ? LARGE_ROW_H : BODY_ROW_H) - 2 * CELL_INSET;
+  for (let c = 0; c < t.cols; c++) {
+    const boxW = widths[c] - 2 * CELL_INSET;
+    const hText = String(t.headers[c] ?? '').replace(/\r\n?/g, '\n');
+    if (hText.trim() && fitSize(font, hText.replaceAll('\n', ' '), false, boxW, headerH, 9) === null) return false;
+    for (let r = 0; r < t.rows; r++) {
+      const lText = String(t.labels[r]?.[c] ?? '').replace(/\r\n?/g, '\n');
+      if (!lText.trim()) continue;
+      if (fitSize(font, t.largeRows ? lText : lText.replaceAll('\n', ' '), t.largeRows, boxW, bodyH, 9) === null) return false;
+    }
+  }
+  return true;
+}
+
+function fitLabelPrefix(t, assign, text, font) {
+  const chars = [...text];
+  let lo = 0;
+  let hi = chars.length;
+  let best = '';
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const candidate = chars.slice(0, mid).join('');
+    assign(candidate);
+    if (tableLabelsFit(t, computeColumnWidths(t, A4.width - 2 * MARGIN), font)) {
+      best = candidate;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return best;
+}
 
 function trimTablesToFit(ctx) {
   const opts = headingOpts(ctx);
@@ -187,8 +227,9 @@ function buildTableControls(ctx) {
         'aria-label': 'Add a table',
         onclick: () => {
           if (!canAddTable(tables, headingOpts(ctx))) return;
-          const room = maxRowsForTable([...tables, defaultTable(1, 3)], tables.length, headingOpts(ctx));
-          tables.push(defaultTable(Math.min(4, Math.max(1, room)), 3));
+          const tid = nextTableId(tables);
+          const room = maxRowsForTable([...tables, defaultTable(1, 3, tid)], tables.length, headingOpts(ctx));
+          tables.push(defaultTable(Math.min(4, Math.max(1, room)), 3, tid));
           tbl.cur = tables.length - 1;
           ctx.render();
         },
@@ -227,10 +268,10 @@ function buildTableControls(ctx) {
   ];
 }
 
-function renderCellTip(ctx, cellEl) {
+function renderCellTip(ctx, cellEl, msg = CELL_TIP) {
   ctx.pgEl.querySelector('.lb-ap-tip')?.remove();
   if (!cellEl || ctx.checking) return;
-  const tip = $('div', { class: 'lb-ap-tip', role: 'status' }, CELL_TIP);
+  const tip = $('div', { class: 'lb-ap-tip', role: 'status' }, msg);
   const pgRect = ctx.pgEl.getBoundingClientRect();
   const cRect = cellEl.getBoundingClientRect();
   const left = Math.max(4, Math.min(pgRect.width - 170, cRect.left - pgRect.left));
@@ -300,7 +341,7 @@ function buildTablePreview(ctx, block, W, H) {
     const cellCls = `lb-ap-cell${cell.isHeader ? ' lb-ap-h' : ''}${cell.isLabel ? ' lb-ap-label' : ' lb-ap-blank'}`;
     if (ctx.checking) {
       const el = $('div', { class: cellCls });
-      if (cell.isLabel) el.textContent = cell.text;
+      if (cell.isLabel) el.append($('span', { class: 'lb-ap-clbl' }, cell.text));
       else el.append($('span', { class: 'lb-ap-fill' }));
       tb.append(el);
       continue;
@@ -314,6 +355,11 @@ function buildTablePreview(ctx, block, W, H) {
     });
     const inp = !cell.isHeader && block.largeRows ? $('textarea', { class: 'lb-ap-inp', rows: '2' }) : $('input', { class: 'lb-ap-inp', type: 'text' });
     inp.value = cell.text;
+    let lastValid = cell.text;
+    const assign = (v) => {
+      if (cell.isHeader) t.headers[cell.c] = v;
+      else t.labels[cell.bodyRow][cell.c] = v;
+    };
     inp.setAttribute('aria-label', cell.isHeader ? `Table ${ti + 1} column ${cell.c + 1} heading` : `Table ${ti + 1} row ${cell.bodyRow + 1} column ${cell.c + 1}`);
     inp.addEventListener('focus', () => {
       selectPreviewTable(ctx, ti);
@@ -322,17 +368,37 @@ function buildTablePreview(ctx, block, W, H) {
     inp.addEventListener('blur', (e) => {
       if (!e.relatedTarget?.closest?.('.lb-ap-tb')) ctx.pgEl.querySelector('.lb-ap-tip')?.remove();
     });
-    inp.addEventListener('input', () => {
-      const val = inp.value;
-      if (cell.isHeader) t.headers[cell.c] = val;
-      else t.labels[cell.bodyRow][cell.c] = val;
+    const applyValue = (raw) => {
+      let val = raw;
+      const pending = ctx.font?.ensureFor(val, () => applyValue(inp.value));
+      assign(val);
+      let widths = computeColumnWidths(t, A4.width - 2 * MARGIN);
+      let full = false;
+      if (!pending && ctx.font && !tableLabelsFit(t, widths, ctx.font)) {
+        full = true;
+        if ([...val].length <= [...lastValid].length + 2) {
+          assign(lastValid);
+          if (tableLabelsFit(t, computeColumnWidths(t, A4.width - 2 * MARGIN), ctx.font)) val = lastValid;
+          else val = fitLabelPrefix(t, assign, val, ctx.font);
+        } else {
+          val = fitLabelPrefix(t, assign, val, ctx.font);
+        }
+        assign(val);
+        widths = computeColumnWidths(t, A4.width - 2 * MARGIN);
+        const pos = Math.min(inp.selectionStart ?? val.length, val.length);
+        inp.value = val;
+        try {
+          inp.setSelectionRange(pos, pos);
+        } catch (_) {}
+      }
+      lastValid = val;
       const filled = val.trim().length > 0;
       wrap.classList.toggle('lb-ap-label', filled);
       wrap.classList.toggle('lb-ap-blank', !filled);
-      const widths = computeColumnWidths(t, A4.width - 2 * MARGIN);
       tb.style.gridTemplateColumns = widths.map((w) => `${w}fr`).join(' ');
-      if (document.activeElement === inp) renderCellTip(ctx, wrap);
-    });
+      if (document.activeElement === inp) renderCellTip(ctx, wrap, full ? CELL_FULL_TIP : CELL_TIP);
+    };
+    inp.addEventListener('input', () => applyValue(inp.value));
     wrap.append(inp);
     tb.append(wrap);
   }
@@ -459,6 +525,8 @@ export function askAddPage({ preselect, initial = null, pageNumber = null, check
       isEdit,
       pageNumber,
       checking: false,
+      submitting: false,
+      font: null,
       titleEl,
       exWrap,
       selectEl: select,
@@ -483,15 +551,26 @@ export function askAddPage({ preselect, initial = null, pageNumber = null, check
         resolve(val);
       },
       submit: async () => {
-        ctx.s.exercise = select.value;
-        const out = normalizeChoice(ctx.s);
-        if (checkLoss) {
-          const msg = checkLoss(out);
-          if (msg && !(await askConfirm('Some content on this page will be removed', msg, isEdit ? 'Save changes' : 'Add page', true))) return;
+        if (ctx.submitting) return;
+        ctx.submitting = true;
+        try {
+          ctx.s.exercise = select.value;
+          const out = normalizeChoice(ctx.s);
+          if (checkLoss) {
+            const msg = checkLoss(out);
+            if (msg && !(await askConfirm('Some content on this page will be removed', msg, isEdit ? 'Save changes' : 'Add page', true))) return;
+          }
+          ctx.close(out);
+        } finally {
+          ctx.submitting = false;
         }
-        ctx.close(out);
       },
     };
+    liveFont()
+      .then((m) => {
+        ctx.font = m;
+      })
+      .catch(() => {});
 
     for (const [k, label] of [
       ['image', 'Image'],
@@ -545,18 +624,7 @@ export function askAddPage({ preselect, initial = null, pageNumber = null, check
           ctx.checking = false;
           ctx.render();
         } else ctx.close(null);
-      } else if (e.key === 'Tab') {
-        const focusable = [...dlg.querySelectorAll('button:not(:disabled), select:not(:disabled), input:not(:disabled), textarea:not(:disabled)')].filter((el) => el.offsetParent !== null);
-        if (!focusable.length) return;
-        const i = focusable.indexOf(document.activeElement);
-        if (e.shiftKey && i <= 0) {
-          e.preventDefault();
-          focusable.at(-1).focus();
-        } else if (!e.shiftKey && (i === -1 || i === focusable.length - 1)) {
-          e.preventDefault();
-          focusable[0].focus();
-        }
-      }
+      } else trapFocus(dlg, e);
     });
 
     ctx.render();

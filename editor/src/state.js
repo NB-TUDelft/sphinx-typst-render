@@ -21,10 +21,12 @@ export const state = {
   filename: null,
   reopening: false,
   busy: false,
+  wiped: false,
   onAnalysed: null,
+  onTransformStart: null,
   saveKey: null, // autosave key, see saveKeyOf() in storage.js
   slots: [], // [{name, ordinal, rect:[x1,y1,x2,y2], exercise}]
-  pageInfo: [], // per page: {added, kind, exercise}
+  pageInfo: [], // per page: {added, kind, exercise, id, layout}
   exercises: [], // [{title, page}] from bookmarks
   images: {}, // metadata log, mirrors Info /LogbookImages
   lastHash: null,

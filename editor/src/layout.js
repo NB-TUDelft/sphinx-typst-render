@@ -26,10 +26,11 @@ const clampInt = (v, lo, hi, fallback) => {
   return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : fallback;
 };
 
-export function defaultTable(rows = 5, cols = 3) {
+export function defaultTable(rows = 5, cols = 3, id = '0') {
   const c = clampInt(cols, TABLE_CMIN, TABLE_CMAX, 3);
   const r = Math.max(1, Math.trunc(Number(rows) || 5));
   return {
+    id: String(id).replace(/[^a-zA-Z0-9-]/g, '') || '0',
     cols: c,
     rows: r,
     largeRows: false,
@@ -38,28 +39,39 @@ export function defaultTable(rows = 5, cols = 3) {
   };
 }
 
+export function nextTableId(tables) {
+  let max = -1;
+  for (const t of tables || []) {
+    const n = Number.parseInt(String(t?.id ?? ''), 10);
+    if (Number.isFinite(n) && n > max) max = n;
+  }
+  return String(max + 1);
+}
+
 export function defaultChoice(kind = 'image', exercise = '') {
   return {
     kind: KIND_LABELS[kind] ? kind : 'image',
     exercise: String(exercise || ''),
     image: { cols: 1, rows: 1, notes: true },
     text: { count: 1 },
-    table: { tables: [defaultTable(5, 3)], cur: 0 },
+    table: { tables: [defaultTable(5, 3, '0')], cur: 0 },
   };
 }
 
-function normalizeTable(t) {
+function normalizeTable(t, idx) {
   const cols = clampInt(t?.cols, TABLE_CMIN, TABLE_CMAX, 3);
   const rows = Math.max(1, Math.trunc(Number(t?.rows) || 1));
+  const rawId = t?.id != null ? String(t.id).replace(/[^a-zA-Z0-9-]/g, '') : '';
+  const id = rawId || String(idx);
   const largeRows = Boolean(t?.largeRows);
   const headers = Array.from({ length: cols }, (_, c) => String(t?.headers?.[c] ?? ''));
   const labels = Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (_, c) => String(t?.labels?.[r]?.[c] ?? '')));
-  return { cols, rows, largeRows, headers, labels };
+  return { id, cols, rows, largeRows, headers, labels };
 }
 
 export function normalizeChoice(choice) {
   const kind = KIND_LABELS[choice?.kind] ? choice.kind : 'image';
-  const tables = Array.isArray(choice?.table?.tables) && choice.table.tables.length ? choice.table.tables.slice(0, TABLE_TMAX).map(normalizeTable) : [defaultTable(5, 3)];
+  const tables = Array.isArray(choice?.table?.tables) && choice.table.tables.length ? choice.table.tables.slice(0, TABLE_TMAX).map((t, i) => normalizeTable(t, i)) : [defaultTable(5, 3, '0')];
   return {
     kind,
     exercise: String(choice?.exercise ?? ''),
@@ -99,14 +111,14 @@ export function estimateHeadingLines(kind, exercise, width = A4.width, margin = 
     let cur = '';
     for (const word of para.split(' ')) {
       const candidate = cur ? `${cur} ${word}` : word;
-      if (estimateTextWidthPt(candidate, 12.6) <= maxW) {
+      if (estimateTextWidthPt(candidate, 12) <= maxW) {
         cur = candidate;
       } else {
         if (cur) lines++;
         cur = word;
-        while (estimateTextWidthPt(cur, 12.6) > maxW && cur.length > 1) {
+        while (estimateTextWidthPt(cur, 12) > maxW && cur.length > 1) {
           let cut = 1;
-          while (cut < cur.length && estimateTextWidthPt(cur.slice(0, cut + 1), 12.6) <= maxW) cut++;
+          while (cut < cur.length && estimateTextWidthPt(cur.slice(0, cut + 1), 12) <= maxW) cut++;
           lines++;
           cur = cur.slice(cut);
         }
@@ -115,6 +127,14 @@ export function estimateHeadingLines(kind, exercise, width = A4.width, margin = 
     lines++;
   }
   return Math.max(1, lines);
+}
+
+export function maxHeadingLines(tables, opts = {}) {
+  const height = opts.height ?? A4.height;
+  const margin = opts.margin ?? MARGIN;
+  const list = Array.isArray(tables) ? tables : [];
+  const tablesH = list.reduce((sum, t) => sum + tableHeight(t), 0);
+  return Math.max(1, Math.floor((height - 2 * margin - 26 - tablesH - list.length * BLOCK_GAP - MIN_TEXT_H) / 15));
 }
 
 function normalizeWidths(desired, total, minW) {
@@ -300,6 +320,7 @@ function layoutTableBlocks(cfg, frame) {
     blocks.push({
       kind: 'table',
       index: ti,
+      id: t.id,
       x: frame.margin,
       y: ty,
       w: frame.cw,
@@ -337,51 +358,4 @@ export function layoutPage(choice, opts = {}) {
   else if (cfg.kind === 'text') blocks = layoutTextBlocks(cfg, frame);
   else blocks = layoutTableBlocks(cfg, frame);
   return { width: frame.width, height: frame.height, margin: frame.margin, heading, blocks };
-}
-
-function rectInBounds(r, minX, maxX, minY, maxY) {
-  return r.w > 0 && r.h > 0 && r.x >= minX - 1e-4 && r.x + r.w <= maxX + 1e-4 && r.y >= minY - 1e-4 && r.y + r.h <= maxY + 1e-4;
-}
-
-function rectsOverlap(a, b) {
-  return a.x < b.x + b.w - 1e-4 && a.x + a.w > b.x + 1e-4 && a.y < b.y + b.h - 1e-4 && a.y + a.h > b.y + 1e-4;
-}
-
-export function fitsLayout(choice, opts = {}) {
-  const cfg = normalizeChoice(choice);
-  const page = layoutPage(cfg, opts);
-  const { width, margin, heading, blocks } = page;
-  const maxX = width - margin;
-  const maxY = heading.bottomY;
-  for (let i = 0; i < blocks.length; i++) {
-    const b = blocks[i];
-    if (!rectInBounds(b, margin, maxX, margin, maxY)) return false;
-    for (let j = i + 1; j < blocks.length; j++) {
-      if (rectsOverlap(b, blocks[j])) return false;
-    }
-    if (b.kind === 'image-grid') {
-      for (const s of b.slots) {
-        if (!rectInBounds(s, b.x, b.x + b.w, b.y, b.y + b.h)) return false;
-      }
-      for (let a = 0; a < b.slots.length; a++) {
-        for (let k = a + 1; k < b.slots.length; k++) {
-          if (rectsOverlap(b.slots[a], b.slots[k])) return false;
-        }
-      }
-    }
-    if (b.kind === 'table') {
-      const sumW = b.colWidths.reduce((s, w) => s + w, 0);
-      if (Math.abs(sumW - b.w) > 1e-3) return false;
-      if (b.colWidths.some((w) => w < Math.min(MIN_COL_W, b.w / b.cols) - 1e-3)) return false;
-      for (const c of b.cells) {
-        if (!rectInBounds(c, b.x, b.x + b.w, b.y, b.y + b.h)) return false;
-        if (!rectInBounds(c.box, c.x, c.x + c.w, c.y, c.y + c.h)) return false;
-      }
-    }
-  }
-  if (cfg.kind === 'table') {
-    const trailing = blocks.at(-1);
-    if (trailing?.kind !== 'text' || trailing.h < MIN_TEXT_H - 1e-4) return false;
-  }
-  return true;
 }

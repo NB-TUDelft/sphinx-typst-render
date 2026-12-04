@@ -17,6 +17,7 @@
 // Pressing Later (×) defers auto-reload for that release.
 
 import { autosaveNow, workIsSaved } from './autosave.js';
+import { finishEditing, whenIdle } from './document.js';
 import { app, state } from './state.js';
 import { $, toast } from './util.js';
 import { assetUrl, RELEASE } from './viewer.js';
@@ -154,7 +155,7 @@ function idleElapsed(now) {
 
 function canAutoReload() {
   if (!newer || deferred || !state.ready || state.busy || state.reopening) return false;
-  if (session.get(TRIED) === newer || document.querySelector('.lb-modal') || app().pdfViewer.annotationEditorMode > 0) return false;
+  if (session.get(TRIED) === newer || document.querySelector('.lb-modal') || document.getElementById('lbEditUndo') || app().pdfViewer.annotationEditorMode > 0) return false;
   return idleElapsed(Date.now());
 }
 
@@ -211,34 +212,17 @@ async function doReload(byItself) {
     return false;
   }
   keepPlace();
-  if (!session.set(TRIED, newer) && byItself) {
-    session.del(TRIED);
-    return false;
-  }
+  if (!session.set(TRIED, newer) && byItself) return false;
   session.set(UPDATED, newer);
   location.reload();
   return true;
 }
 
-function waitWhileBusy() {
-  if (!state.busy) return Promise.resolve();
-  const deadline = Date.now() + 10000;
-  return new Promise((resolve) => {
-    const check = () => {
-      if (!state.busy || Date.now() >= deadline) resolve();
-      else setTimeout(check, 250);
-    };
-    setTimeout(check, 250);
-  });
-}
-
 // Saves the work now, waiting a little for a save or page change already
 // running, committing any active field or drawing, and reporting whether it is saved.
 async function saveNow() {
-  await waitWhileBusy();
-  const active = document.activeElement;
-  if (active?.closest?.('.annotationLayer')) active.blur?.();
-  app().pdfViewer._layerProperties?.annotationEditorUIManager?.endCurrentEditing?.();
+  if (!(await whenIdle(10000))) return false;
+  finishEditing(true);
   await autosaveNow(false, { force: true });
   return workIsSaved();
 }

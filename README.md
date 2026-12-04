@@ -143,10 +143,11 @@ A single block can choose its own with `:open: pdf, editor`. Without
 
 The `editor` entry opens the PDF in a page built on [pdf.js](https://mozilla.github.io/pdf.js/)
 that ships inside this package. It is copied to `_static/typst-editor/` (about
-23 MB, including bundled Noto Sans and Noto Sans CJK fallback fonts loaded only
-when typed or label text needs them) only when some page offers it. Students type
-into the form fields, draw, insert pictures, add or edit image, text and table
-pages at the end, print, and export a PDF to hand in. Their work saves itself in
+7.5 MB, including bundled Noto Sans Regular/Bold fallback fonts loaded only when
+typed or label text needs them) only when some page offers it. Students type
+into the form fields, draw, insert pictures, add image, text or table pages at
+the end or edit added pages in place (with a 30 s Undo bar), print, and export
+a PDF to hand in. Their work saves itself in
 the browser as they go, and comes back by itself when they open the editor again.
 The menu also downloads an editable copy, for moving to another computer, and
 leads back to the page that opened the editor.
@@ -406,9 +407,9 @@ architecture, the work order, and a record of finished work. Releases follow
 GNU Affero General Public License v3.0 or later, see [LICENSE](LICENSE).
 
 The editor bundle includes pdf.js (Apache 2.0), pdf-lib and fontkit (MIT),
-pako (MIT and Zlib), tslib (0BSD), the Inter, Noto Sans and Noto Sans CJK fonts
-(OFL 1.1). Their licences are in `_editor/THIRD_PARTY_LICENSES.txt` and beside
-pdf.js's data files.
+pako (MIT and Zlib), tslib (0BSD), and the Inter and Noto Sans fonts (OFL 1.1;
+`@expo-google-fonts/noto-sans` wrapper MIT). Their licences are in
+`_editor/THIRD_PARTY_LICENSES.txt` and beside pdf.js's data files.
 
 The package also bundles the Maple Mono variable font (OFL 1.1, licence beside
 the font files in `fonts/`), offered to every Typst render next to the system

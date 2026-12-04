@@ -11,8 +11,8 @@
 //   pdfjs/               pdf.js's stylesheet and its images, and the files a
 //                        PDF may need while loading: cmaps, standard fonts, an
 //                        ICC profile and wasm decoders
-//   fonts/               Inter (interface font) and Noto Sans / Noto Sans CJK
-//                        fallback fonts for PDF export and added pages
+//   fonts/               Inter (interface font) and Noto Sans fallback fonts
+//                        for PDF export and added pages
 //   THIRD_PARTY_LICENSES.txt
 //
 // Run with `pnpm run build`. The folder is generated: it is deleted and
@@ -81,7 +81,6 @@ await Promise.all([
   cp(path.join(nodeModule('@fontsource-variable/inter'), 'files', 'inter-latin-wght-normal.woff2'), path.join(out, 'fonts', 'inter-latin-wght.woff2')),
   cp(path.join(nodeModule('@expo-google-fonts/noto-sans'), '400Regular', 'NotoSans_400Regular.ttf'), path.join(out, 'fonts', 'NotoSans-Regular.ttf')),
   cp(path.join(nodeModule('@expo-google-fonts/noto-sans'), '700Bold', 'NotoSans_700Bold.ttf'), path.join(out, 'fonts', 'NotoSans-Bold.ttf')),
-  cp(path.join(nodeModule('@docx-editor.dev/fonts-cjk'), 'assets', 'NotoSansCJKjp-Regular.otf'), path.join(out, 'fonts', 'NotoSansCJK-Regular.otf')),
 ]);
 
 // The page.
@@ -97,7 +96,6 @@ const packages = new Map([
   ['pdfjs-dist', pdfjs],
   ['@fontsource-variable/inter', nodeModule('@fontsource-variable/inter')],
   ['@expo-google-fonts/noto-sans', nodeModule('@expo-google-fonts/noto-sans')],
-  ['@docx-editor.dev/fonts-cjk', nodeModule('@docx-editor.dev/fonts-cjk')],
 ]);
 for (const input of Object.keys(metafile.inputs)) {
   const m = /^(.*node_modules\/((?:@[^/]+\/)?[^/]+))\//.exec(input);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { app } from './state.js';
-import { boxOf, fitsAt, LEAD, loadFieldFont, loadNotoCjk, loadNotoRegular, PAD, splitPoint, startSize, wrapLines } from './text.js';
+import { boxOf, fitsAt, LEAD, loadFieldFont, loadNotoRegular, PAD, splitPoint, startSize, wrapLines } from './text.js';
 import { $ } from './util.js';
 
 // -------------------------------------------------------------- live hints
@@ -89,7 +89,7 @@ function sfntHasGlyph(buf) {
   return () => false;
 }
 
-async function liveFont() {
+export async function liveFont() {
   if (measurer) return measurer;
   const bytes = await loadFieldFont();
   const face = new FontFace('LbLiberation', bytes.slice(0));
@@ -97,46 +97,49 @@ async function liveFont() {
   document.fonts.add(face);
   const cx = document.createElement('canvas').getContext('2d');
   const libHas = sfntHasGlyph(bytes);
-  let notoHas = null;
-  const loaded = { noto: false, cjk: false };
-  const loading = { noto: null, cjk: null };
+  const pendingCallbacks = new Set();
+  let notoState = 'idle'; // 'idle' | 'loading' | 'loaded' | 'failed'
+  let notoPromise = null;
 
-  const loadFace = (key, family, loader, onLoaded) => {
-    if (loaded[key]) return;
-    if (!loading[key]) {
-      loading[key] = loader()
+  const loadNoto = (onLoaded) => {
+    if (notoState === 'loaded' || notoState === 'failed') return false;
+    if (onLoaded) pendingCallbacks.add(onLoaded);
+    if (!notoPromise) {
+      notoState = 'loading';
+      notoPromise = loadNotoRegular()
         .then(async (buf) => {
-          if (key === 'noto') notoHas = sfntHasGlyph(buf);
-          const f = new FontFace(family, buf.slice(0));
+          const f = new FontFace('LbNoto', buf.slice(0));
           await f.load();
           document.fonts.add(f);
-          loaded[key] = true;
-          onLoaded?.();
+          notoState = 'loaded';
+          for (const cb of [...pendingCallbacks]) cb();
         })
-        .catch((err) => console.warn('[typst-editor] fallback font', family, err));
-    } else if (onLoaded) {
-      void loading[key].then(() => {
-        if (loaded[key]) onLoaded();
-      });
+        .catch((err) => {
+          notoState = 'failed';
+          console.warn('[typst-editor] fallback font LbNoto', err);
+        })
+        .finally(() => {
+          pendingCallbacks.clear();
+          notoPromise = null;
+        });
     }
+    return true;
   };
 
   // pt and px scale alike, so a width at "size px" is the width at size pt.
   measurer = {
     widthOfTextAtSize: (s, size) => {
-      cx.font = `${size}px LbLiberation, LbNoto, LbNotoCJK`;
+      cx.font = `${size}px LbLiberation, LbNoto`;
       return cx.measureText(s).width;
     },
     ensureFor: (text, onLoaded) => {
+      if (notoState === 'loaded' || notoState === 'failed') return false;
       for (const ch of String(text || '')) {
         const cp = ch.codePointAt(0);
         if (cp <= 0x7e || ch === '\n' || ch === '\r' || libHas(cp)) continue;
-        loadFace('noto', 'LbNoto', loadNotoRegular, () => {
-          if (notoHas && !notoHas(cp)) loadFace('cjk', 'LbNotoCJK', loadNotoCjk, onLoaded);
-          onLoaded?.();
-        });
-        if (notoHas && !notoHas(cp)) loadFace('cjk', 'LbNotoCJK', loadNotoCjk, onLoaded);
+        return loadNoto(onLoaded);
       }
+      return false;
     },
   };
   measurer.avg = (size) => measurer.widthOfTextAtSize('etaoinshrdlucmfwyp ', size) / 19;
@@ -199,6 +202,7 @@ export function keepFocusThroughZoom() {
 // Every live box's update(). The yellow mark copies the box's font and padding
 // in px, so it is redrawn after each zoom (onZoom).
 const liveUpdates = new Set();
+export const clearLiveUpdates = () => liveUpdates.clear();
 let zoomFrame = 0;
 export const onZoom = () => {
   cancelAnimationFrame(zoomFrame);
@@ -231,24 +235,6 @@ function pageFields(pageNumber) {
       );
   }
   return fieldsByPage[pageNumber];
-}
-
-function fitPrefix(font, text, w, h, size) {
-  const chars = [...text];
-  let lo = 0;
-  let hi = chars.length;
-  let best = '';
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    const candidate = chars.slice(0, mid).join('');
-    if (fitsAt(font, candidate, true, w, h, size)) {
-      best = candidate;
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
-  }
-  return best.length;
 }
 
 // What fits, for one box and its current text.
@@ -300,20 +286,39 @@ function hintBox(pv, f, font, el) {
     const [bx, by] = v.convertToViewportPoint(f.b.x2, f.b.y2);
     return { left: scaled(Math.min(ax, bx) / v.scale), top: scaled((Math.max(ay, by) + 3) / v.scale) };
   };
-  const enforceDoNotScroll = (text) => {
-    if (!f.multi || !f.doNotScroll || fitsAt(font, text, true, f.b.w, f.b.h, f.start)) return text;
-    const cut = splitPoint(font, text, f.b.w, f.b.h, f.start, 0) || fitPrefix(font, text, f.b.w, f.b.h, f.start);
-    const trimmed = text.slice(0, cut).trimEnd();
-    const pos = Math.min(el.selectionStart ?? trimmed.length, trimmed.length);
+  const enforceDoNotScroll = (text, pending) => {
+    if (!f.doNotScroll || pending) return text;
+    const target = f.multi ? text : text.replaceAll('\n', ' ');
+    const overflowsDom = f.multi && el.clientHeight > 0 && el.scrollHeight > el.clientHeight + 1;
+    if (fitsAt(font, target, f.multi, f.b.w, f.b.h, f.start) && !overflowsDom) return target;
+    const origSel = el.selectionStart;
+    const chars = [...target];
+    let lo = 0;
+    let hi = chars.length;
+    let trimmed = '';
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const cand = chars.slice(0, mid).join('').trimEnd();
+      let ok = fitsAt(font, cand, f.multi, f.b.w, f.b.h, f.start);
+      if (ok && f.multi && el.clientHeight > 0) {
+        el.value = cand;
+        ok = el.scrollHeight <= el.clientHeight + 1;
+      }
+      if (ok) {
+        trimmed = cand;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    const pos = Math.min(origSel ?? trimmed.length, trimmed.length);
     el.value = trimmed;
     try {
       el.setSelectionRange(pos, pos);
     } catch (_) {}
-    if (!el.dataset.lbTruncating) {
-      el.dataset.lbTruncating = '1';
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-      delete el.dataset.lbTruncating;
-    }
+    el.dataset.lbTruncating = '1';
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    delete el.dataset.lbTruncating;
     return trimmed;
   };
   const update = () => {
@@ -321,10 +326,17 @@ function hintBox(pv, f, font, el) {
       liveUpdates.delete(update);
       return;
     }
+    if (el.dataset.lbTruncating) return;
     el.style.fontSize = scaled(f.start); // always the box's own size; shrinking is an export choice
+    if (f.multi && f.doNotScroll) {
+      el.style.fontFamily = 'LbLiberation, LbNoto, sans-serif';
+      el.style.lineHeight = String(LEAD);
+      el.style.padding = scaled(PAD);
+      el.style.overflow = 'hidden';
+    }
     let text = el.value.replace(/\r\n?/g, '\n');
-    font.ensureFor(text, update);
-    text = enforceDoNotScroll(text);
+    const pending = font.ensureFor(text, update);
+    text = enforceDoNotScroll(text, pending);
     const m = measure(f, font, text);
     if (!f.multi) capLength(el, text, m);
     markMoving(box, text, f.multi && !f.doNotScroll ? m.cut : undefined); // yellow mark on the part that moves

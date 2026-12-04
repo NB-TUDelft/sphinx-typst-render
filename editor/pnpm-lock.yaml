@@ -175,9 +175,6 @@ importers:
 
   .:
     dependencies:
-      '@docx-editor.dev/fonts-cjk':
-        specifier: 2.42.1
-        version: 2.42.1
       '@expo-google-fonts/noto-sans':
         specifier: 0.4.2
         version: 0.4.2
@@ -278,10 +275,6 @@ packages:
     engines: {node: '>=14.21.3'}
     cpu: [x64]
     os: [win32]
-
-  '@docx-editor.dev/fonts-cjk@2.42.1':
-    resolution: {integrity: sha512-I4Lukxv8StViLMXzQ+7LEt2lJr4UeGA6Z0745wcM0LvIl0F2OKaJ/N8j7Kit2Yp0Ed7I/IAYqnFEOqp51C1dfw==}
-    engines: {node: ^20.16.0 || >=22.3.0}
 
   '@esbuild/aix-ppc64@0.28.2':
     resolution: {integrity: sha512-XExcO+dvLKvVtNTibSTBej1NCAbaGhWn9Ww1ZPx80qsahhPFe/8jgWP0IchNe0F3HwkU7n8ejhH8bjonqht8mQ==}
@@ -806,8 +799,6 @@ snapshots:
 
   '@biomejs/cli-win32-x64@2.6.9':
     optional: true
-
-  '@docx-editor.dev/fonts-cjk@2.42.1': {}
 
   '@esbuild/aix-ppc64@0.28.2':
     optional: true

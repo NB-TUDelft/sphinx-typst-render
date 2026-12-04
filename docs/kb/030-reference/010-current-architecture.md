@@ -41,8 +41,9 @@ The package is `src/sphinx_typst_render/`, built with `uv_build`.
 `editor/src/` holds the editor's modules: `main.js` starts it, `viewer.js`
 assembles pdf.js's viewer components, `layout.js` computes pure A4 geometry for
 added pages, `add_page.js` runs the two-pane Add/Edit page picker with live
-preview, and the rest add the editing, font fallback chains (`text.js`, using
-bundled Noto Sans and Noto Sans CJK fonts copied into `_editor/fonts/`),
+preview, `pages.js` handles adding, atomic in-place editing (with 30 s Undo)
+and deleting added pages, and the rest add the editing, font fallback chains
+(`text.js`, using bundled Noto Sans Regular/Bold in `_editor/fonts/`),
 autosave and live updates (`README.md`, "Developing the editor").
 
 Tests: `tests/` runs under pytest, with real Sphinx builds in process;
@@ -61,8 +62,9 @@ decides whether the upgrade can merge. Security fixes come through Dependabot
 security updates, which are switched on in the repository's settings, not in
 that file. A pdf.js upgrade is worth reading beyond a green test where the
 editor reaches past pdf.js's public interface: `_layerProperties` (in
-`viewer.js`, `document.js` and `export.js`), and the two pdf.js 6 workarounds
-in `slots.js` and `document.js`.
+`viewer.js` and `document.js`), the `slots.js` and `document.js`
+pdf.js 6 workarounds (`getFieldObjects()`, `dropPageField()`), and the SFNT
+`cmap` probe (`sfntHasGlyph()`) in `hints.js`.
 
 The package declares no console script: it is a Sphinx extension, used
 through `conf.py`. Until 1.1.2 it declared one, left from the project

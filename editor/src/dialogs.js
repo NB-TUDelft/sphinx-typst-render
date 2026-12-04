@@ -4,6 +4,20 @@
 import { GENERAL, state } from './state.js';
 import { $ } from './util.js';
 
+export function trapFocus(dlg, e) {
+  if (e.key !== 'Tab') return;
+  const f = [...dlg.querySelectorAll('button:not(:disabled), select:not(:disabled), input:not(:disabled), textarea:not(:disabled)')].filter((el) => el.offsetParent !== null);
+  if (!f.length) return;
+  const i = f.indexOf(document.activeElement);
+  if (e.shiftKey && i <= 0) {
+    e.preventDefault();
+    f.at(-1).focus();
+  } else if (!e.shiftKey && (i === -1 || i === f.length - 1)) {
+    e.preventDefault();
+    f[0].focus();
+  }
+}
+
 export function modal(title, body, actions, label) {
   // actions: [{text, primary, danger, id, value}]; resolves with the chosen value (null on cancel)
   return new Promise((resolve) => {
@@ -41,18 +55,7 @@ export function modal(title, body, actions, label) {
         e.stopPropagation();
         close(null);
       }
-      if (e.key === 'Tab') {
-        // keep focus inside the dialog
-        const f = [...dlg.querySelectorAll('button, select, input, textarea')];
-        const i = f.indexOf(document.activeElement);
-        if (e.shiftKey && i <= 0) {
-          e.preventDefault();
-          f.at(-1).focus();
-        } else if (!e.shiftKey && i === f.length - 1) {
-          e.preventDefault();
-          f[0].focus();
-        }
-      }
+      trapFocus(dlg, e);
     });
     document.body.append(overlay);
     (dlg.querySelector('select, input') || buttons[buttons.length - 1]).focus();
@@ -69,6 +72,11 @@ export function exerciseSelect(preselect) {
     const o = $('option', { value: e.title }, '\u00a0\u00a0\u00a0\u00a0'.repeat(e.depth || 0) + (e.label || e.title));
     if (e.title === preselect) o.selected = true;
     opts.push(o);
+  }
+  if (preselect && !seen.has(preselect)) {
+    const custom = $('option', { value: preselect }, preselect);
+    custom.selected = true;
+    opts.unshift(custom);
   }
   return $('select', { class: 'lb-select', 'aria-label': 'Exercise' }, ...opts);
 }

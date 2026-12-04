@@ -22,7 +22,7 @@ import {
 } from 'pdf-lib';
 import { config } from './config.js';
 import { askOverflow } from './dialogs.js';
-import { documentBytes, exerciseAt } from './document.js';
+import { documentBytes, exerciseAt, finishEditing } from './document.js';
 import { app, KEY, state } from './state.js';
 import { setSaveBadge } from './status.js';
 import { boxOf, createFontResolver, daSize, drawFieldText, drawRuns, fitSize, fitsAt, LEAD, splitPoint, startSize, wrapLines } from './text.js';
@@ -74,7 +74,7 @@ const top = (r) => [Math.min(r[0], r[2]), Math.max(r[1], r[3]) - 4];
 
 export async function flattenedBytes(decide = askOverflow) {
   const a = app();
-  a.pdfViewer._layerProperties?.annotationEditorUIManager?.endCurrentEditing?.();
+  finishEditing();
   const x = await exportContext(a);
   const ownPages = x.pl.getPageCount();
   parkLayers(x);
@@ -308,11 +308,12 @@ function paintAppearance(x, here, d) {
 }
 
 // Multi-line answers that do not fit their box, with where the cut falls and
-// the size they would fit at. Boxes with DoNotScroll (bit 24) never overflow.
+// the size they would fit at. DoNotScroll boxes only prompt if an external
+// viewer overfilled them beyond what fits at MIN_PT.
 function overflowing({ texts, regular }) {
   const over = [];
   for (const t of texts) {
-    if (!(t.ff & 4096) || t.ff & (1 << 23) || !t.value.trim()) continue;
+    if (!(t.ff & 4096) || !t.value.trim()) continue;
     const b = boxOf(t.rect),
       txt = regular.sanitize(t.value),
       start = startSize(t.ff, daSize(t.da), b.h);
@@ -321,6 +322,7 @@ function overflowing({ texts, regular }) {
     // fit (the yellow part) moves. Shrinking is the student's choice, offered
     // when the whole answer fits at MIN_PT or larger.
     const shrinkTo = fitSize(regular, txt, true, b.w, b.h, start);
+    if (t.ff & (1 << 23) && shrinkTo !== null) continue;
     const cut = splitPoint(regular, txt, b.w, b.h, start, 1);
     Object.assign(t, { txt, cut });
     over.push({ name: t.name, label: t.label, page: t.pageNo, extra: txt.length - cut, shrinkTo, t });

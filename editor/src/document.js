@@ -179,19 +179,32 @@ export async function reopen(bytes) {
   } finally {
     clearTimeout(timer);
     state.onAnalysed = null;
+    state.reopening = false;
   }
   a.pdfViewer.currentPageNumber = Math.min(page, a.pagesCount);
 }
 
-// Resolves once no transform is running, checking every 50 ms.
-const whenIdle = () =>
-  new Promise((resolve) => {
+// Ends any active form-field blur (if requested) and active Draw editing.
+export function finishEditing(blurField = false) {
+  if (blurField) {
+    const active = document.activeElement;
+    if (active?.closest?.('.annotationLayer')) active.blur?.();
+  }
+  app().pdfViewer._layerProperties?.annotationEditorUIManager?.endCurrentEditing?.();
+}
+
+// Resolves once no transform is running (or when maxMs > 0 elapses).
+export function whenIdle(maxMs = 0) {
+  if (!state.busy) return Promise.resolve(true);
+  const deadline = maxMs > 0 ? Date.now() + maxMs : Infinity;
+  return new Promise((resolve) => {
     const check = () => {
-      if (state.busy) setTimeout(check, 50);
-      else resolve();
+      if (!state.busy || Date.now() >= deadline) resolve(!state.busy);
+      else setTimeout(check, 50);
     };
-    check();
+    setTimeout(check, 50);
   });
+}
 
 // Safely removes an AcroForm field even when /AP/N is missing or not a PDFRef.
 export function dropPageField(pl, f) {
@@ -220,8 +233,7 @@ export function dropPageField(pl, f) {
 
 // Save the live viewer state, let `fn` change it with pdf-lib, reopen.
 export async function transform(fn, targetPage) {
-  const a = app();
-  a.pdfViewer._layerProperties?.annotationEditorUIManager?.endCurrentEditing?.();
+  finishEditing();
   state.onTransformStart?.();
   // Only wait when busy: an idle editor claims `busy` at once, before any other caller can.
   if (state.busy) await whenIdle();
@@ -230,7 +242,7 @@ export async function transform(fn, targetPage) {
   const savedSlots = structuredClone(state.slots);
   const savedImages = structuredClone(state.images);
   try {
-    const pl = await PDFDocument.load(await documentBytes(a.pdfDocument), { updateMetadata: false });
+    const pl = await PDFDocument.load(await documentBytes(app().pdfDocument), { updateMetadata: false });
     const result = await fn(pl);
     pl.setKeywords([config.keywords]);
     pl.getInfoDict().set(PDFName.of(KEY.id), PDFHexString.fromText(state.id));
@@ -239,8 +251,8 @@ export async function transform(fn, targetPage) {
     // pdf.js already wrote the field appearances (with fonts that cover Ω, µ, ...);
     // pdf-lib regenerating them with WinAnsi Helvetica would fail on those characters.
     const bytes = await pl.save({ updateFieldAppearances: false });
-    state.opCount++;
     await reopen(bytes); // busy stays set until the new document is up
+    state.opCount++;
     if (targetPage) app().pdfViewer.currentPageNumber = targetPage;
     await autosaveNow(true);
     return result;
@@ -292,20 +304,20 @@ export async function placeInSlot(slot, rec) {
   }, pageIndex + 1);
 }
 
-// Put an image into a box as a Stamp annotation, centred and scaled to fit.
+// Put an image (newly uploaded JPEG bytes or an existing XObject ref) into a box as a Stamp annotation.
 export async function stampImage(pl, page, slot, rec, pageIndex) {
   const [x1, y1, x2, y2] = slot.rect;
   const inset = 2;
   const fit = contain(rec.w, rec.h, x2 - x1 - 2 * inset, y2 - y1 - 2 * inset);
   const x = x1 + (x2 - x1 - fit.w) / 2,
     y = y1 + (y2 - y1 - fit.h) / 2;
-  const img = await pl.embedJpg(rec.bytes);
+  const imRef = rec.imRef || (await pl.embedJpg(rec.bytes)).ref;
   const ctx = pl.context;
   const ops = [pushGraphicsState(), ...opDrawImage('Im0', { x: 0, y: 0, width: fit.w, height: fit.h, rotate: degrees(0), xSkew: degrees(0), ySkew: degrees(0) }), popGraphicsState()];
   const ap = ctx.register(
     ctx.formXObject(ops, {
       BBox: [0, 0, fit.w, fit.h],
-      Resources: { XObject: { Im0: img.ref } },
+      Resources: { XObject: { Im0: imRef } },
     }),
   );
   const annot = ctx.register(
@@ -328,5 +340,8 @@ export function markAdded(page, kind, exercise, pageId, layout) {
   if (pageId) page.node.set(PDFName.of(KEY.pageId), PDFHexString.fromText(pageId));
   page.node.set(PDFName.of(KEY.kind), PDFHexString.fromText(kind));
   if (exercise) page.node.set(PDFName.of(KEY.exercise), PDFHexString.fromText(exercise));
-  if (layout) page.node.set(PDFName.of(KEY.layout), PDFHexString.fromText(JSON.stringify(layout)));
+  if (layout) {
+    const compact = { kind, exercise, [kind]: layout[kind] };
+    page.node.set(PDFName.of(KEY.layout), PDFHexString.fromText(JSON.stringify(compact)));
+  }
 }

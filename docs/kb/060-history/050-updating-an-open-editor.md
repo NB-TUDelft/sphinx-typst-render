@@ -55,10 +55,14 @@ work is safe across a reload because a save is the whole PDF (work order,
 - Only editors from this release on update themselves: an editor already open
   on an earlier release has no check and changes only on a reload.
 
-Browser test checks 33 to 42 cover it: `version.json` matches the bundle,
+Browser test checks 33 to 42 and 49a to 49h cover it: `version.json` matches the bundle,
 a reload returns to the same page, zoom and scroll, nothing happens for the
 running release, the bar's Reload keeps the work and the place, a hidden tab
 updates by itself quietly, a stale page reloads once without claiming an update
 and then only shows the bar, unsaved work (IndexedDB failing) blocks the
-reload, a visible tab waits for idle after typing resets the timer, and clicking
-`×` prevents auto-reload even after hiding the tab.
+reload, a visible tab waits for idle after typing or scrolling resets the timer,
+clicking `×` prevents auto-reload even after hiding the tab, a newer release
+resets `×` deferral, active focused fields save before reload, blocked
+`sessionStorage` aborts auto-reload cleanly, open modals / Draw mode / the edit
+Undo bar block auto-reload (and Undo survives `.lb-restore` updates), and quiet
+update reloads suppress the welcome modal on unedited documents.
