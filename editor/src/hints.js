@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { app } from './state.js';
-import { boxOf, DO_NOT_SCROLL, fitPrefix, fitsAt, LEAD, loadFieldFont, PAD, splitPoint, startSize, wrapLines } from './text.js';
+import { boxOf, fitsAt, LEAD, loadFieldFont, PAD, splitPoint, startSize, wrapLines } from './text.js';
 import { $ } from './util.js';
 
 // -------------------------------------------------------------- live hints
@@ -109,9 +109,8 @@ function pageFields(pageNumber) {
           .filter((x) => x.fieldType === 'Tx' && !x.readOnly && !(x.fieldFlags & 8192) && !String(x.fieldName).startsWith('img_'))
           .map((x) => {
             const b = boxOf(x.rect),
-              multi = !!x.multiLine,
-              noScroll = Boolean(x.doNotScroll || x.fieldFlags & DO_NOT_SCROLL);
-            return { id: x.id, rect: x.rect, multi, noScroll, b, start: startSize(multi ? 4096 : 0, x.defaultAppearanceData?.fontSize || 0, b.h) };
+              multi = !!x.multiLine;
+            return { id: x.id, rect: x.rect, multi, b, start: startSize(multi ? 4096 : 0, x.defaultAppearanceData?.fontSize || 0, b.h) };
           }),
       );
   }
@@ -172,10 +171,6 @@ function hintBox(pv, f, font, el) {
     }
     const text = el.value.replace(/\r\n?/g, '\n');
     el.style.fontSize = scaled(f.start); // always the box's own size; shrinking is an export choice
-    if (f.multi && f.noScroll) {
-      enforceNoScroll(el, text, f, font);
-      return;
-    }
     const m = measure(f, font, text);
     if (!f.multi) capLength(el, text, m);
     markMoving(box, text, f.multi ? m.cut : undefined); // yellow mark on the part that moves
@@ -192,16 +187,6 @@ function hintBox(pv, f, font, el) {
     if (box.mirror) box.mirror.scrollTop = el.scrollTop;
   });
   update();
-}
-
-// A multi-line DoNotScroll box (such as a large table cell) wraps but stops
-// accepting characters once full, without showing a characters-left hint.
-function enforceNoScroll(el, text, f, font) {
-  if (fitsAt(font, text, true, f.b.w, f.b.h, f.start)) return;
-  const kept = text.slice(0, fitPrefix(font, text, f.b.w, f.b.h, f.start));
-  el.value = kept;
-  if (document.activeElement === el) el.setSelectionRange(kept.length, kept.length);
-  el.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
 // A single-line box takes no more characters than fit, nor more than its own cap.
@@ -239,7 +224,7 @@ function markMoving(box, text, cut) {
 // What the hint says about a measured answer, or null for no hint.
 function hintMessage(m) {
   if (m.moved) return 'Too long for this box. When you export, the yellow part moves to an extra page, after a full stop or a new line.';
-  if (m.left <= 0) return 'This box is full. To write more, use Add page.';
+  if (m.left <= 0) return 'This box is full. To write more, add a Text page.';
   if (m.left <= HINT_FROM) return `~${m.left} characters left`;
   return null;
 }
@@ -261,7 +246,7 @@ function showHint(box, msg, warn, place) {
     box.hint = $('div', { class: 'lb-hint', role: 'status' });
     box.pv.div.append(box.hint);
   }
-  box.hint.className = `lb-hint${warn ? ' lb-warn' : ''}`;
+  box.hint.className = 'lb-hint' + (warn ? ' lb-warn' : '');
   box.hint.textContent = msg;
   Object.assign(box.hint.style, place());
 }

@@ -5,7 +5,7 @@ import { importPdf } from './autosave.js';
 import { config } from './config.js';
 import { askConfirm } from './dialogs.js';
 import { exportPdf } from './export.js';
-import { deleteCurrentPage, insertPage } from './pages.js';
+import { deleteCurrentPage, insertBlankPage, insertImagePage } from './pages.js';
 import { buildSidebar, setSidebar, side } from './sidebar.js';
 import { app, state, ui } from './state.js';
 import { bindBadge } from './status.js';
@@ -30,7 +30,8 @@ const ICONS = {
   plus: `<path ${S} d="M10 5v10M5 10h10"/>`,
   select: `<path ${S} d="M5 3.5l10 6.2-4.4 1.1-2.1 4.2z"/>`,
   draw: `<path ${S} d="M13.5 3.8l2.7 2.7-8.8 8.8-3.6.9.9-3.6z"/><path ${S} d="M11.6 5.7l2.7 2.7"/>`,
-  addPage: `<path ${S} d="M5 2.8h6.5l3.5 3.5v10.9H5z"/><path ${S} d="M10 9v5M7.5 11.5h5"/>`,
+  blank: `<path ${S} d="M5 2.8h6.5l3.5 3.5v10.9H5z"/><path ${S} d="M10 9v5M7.5 11.5h5"/>`,
+  imagePage: `<path ${S} d="M5 2.8h6.5l3.5 3.5v10.9H5z"/><path ${S} d="M6.8 15l2.4-2.6 1.8 1.7 1.3-1.2 1.4 1.5"/><circle cx="8.6" cy="9.4" r="1" fill="currentColor"/>`,
   trash: `<path ${S} d="M4 6h12M8 6V4h4v2M5.5 6l.8 10.5h7.4L14.5 6"/>`,
   export: `<path ${S} d="M10 3.5v9M6.3 8.8 10 12.5l3.7-3.7M4 15v1.5h12V15"/>`,
   shield: `<path ${S} d="M10 2.8l5.8 2.2v4.6c0 3.6-2.5 6.3-5.8 7.6-3.3-1.3-5.8-4-5.8-7.6V5z"/><path ${S} d="M7.6 10l1.7 1.7 3.2-3.4"/>`,
@@ -126,7 +127,13 @@ export function buildBar() {
   const tools = $('div', { class: 'lb-tools-wrap' }, toolGroup, ui.style);
 
   ui.del = btn('lbDeletePage', 'Delete this page', 'trash', deleteCurrentPage, { cls: 'lb-danger-ghost', text: 'Delete page' });
-  const pages = $('div', { class: 'lb-group', role: 'group', 'aria-label': 'Add pages' }, btn('lbAddPage', 'Add a page at the end', 'addPage', insertPage, { text: 'Add page' }), ui.del);
+  const pages = $(
+    'div',
+    { class: 'lb-group', role: 'group', 'aria-label': 'Add pages' },
+    btn('lbInsertImagePage', 'Add image page at the end', 'imagePage', insertImagePage, { text: 'Image page' }),
+    btn('lbInsertBlank', 'Add a text page at the end', 'blank', insertBlankPage, { text: 'Text page' }),
+    ui.del,
+  );
 
   const badge = $('span', { id: 'lbSaveBadge', class: 'lb-status', role: 'status' }, '');
   bindBadge(badge);
