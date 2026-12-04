@@ -112,13 +112,13 @@ export async function liveFont() {
           await f.load();
           document.fonts.add(f);
           notoState = 'loaded';
-          for (const cb of [...pendingCallbacks]) cb();
         })
         .catch((err) => {
           notoState = 'failed';
           console.warn('[typst-editor] fallback font LbNoto', err);
         })
         .finally(() => {
+          for (const cb of [...pendingCallbacks]) cb();
           pendingCallbacks.clear();
           notoPromise = null;
         });

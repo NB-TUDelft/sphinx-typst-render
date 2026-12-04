@@ -104,6 +104,7 @@ async function restoreSaved(id, rec, doc, quiet = false) {
 
 // Opens saved bytes again and says how it went.
 async function openSaved(bytes, message) {
+  state.onTransformStart?.();
   try {
     await reopen(bytes);
     state.restorePending = false;

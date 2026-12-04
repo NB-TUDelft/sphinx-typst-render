@@ -40,9 +40,9 @@ exports without inflating download traffic.
   page** step before inserting or saving changes. Shared modal focus trapping
   (`trapFocus()`), SVG icon creation (`svgIcon()`), and `updatePageButtons()`
   were cleaned up alongside.
-- `editor/src/pages.js` and `editor/src/document.js`:
-  - Unified `insertPage(choice)` and `editCurrentPage()`, storing only the
-    active kind's configuration in `LogbookPageLayout` while remaining backward
+- `editor/src/pages.js`, `editor/src/document.js`, `editor/src/reload.js`, and `editor/src/autosave.js`:
+  - Unified adding and editing (`editCurrentPage()`), storing only the active
+    kind's configuration in `LogbookPageLayout` while remaining backward
     compatible with pre-1.1.5 added `image` and `text` pages.
   - Table fields and logical edit keys use stable per-table IDs (`t<id>`) so
     deleting an earlier table during Edit preserves later tables' filled
@@ -53,9 +53,10 @@ exports without inflating download traffic.
     fields or placed images, atomically replaces the page in-place inside
     `transform()` (preserving matching typed text, placed slot images via
     `stampImage()`, ink drawings and loose stamps), and shows a 30-second
-    **Undo** + **×** bar (`#lbEditUndo`) that blocks auto-reload, survives
-    `.lb-restore` / `#lbUpdate` notices, waits for idle before reverting, and
-    auto-dismisses on `×`, timeout, or new edits.
+    **Undo** + **×** bar (`#lbEditUndo`) that blocks auto-reload in `reload.js`,
+    survives `.lb-restore` / `#lbUpdate` notices, waits for idle before
+    reverting, and auto-dismisses on `×`, timeout, new edits, or fresh document
+    loads (`main.js`, `autosave.js`).
   - Added `dropPageField(pl, f)` to remove AcroForm widgets even when `/AP/N`
     is absent or not a `PDFRef`, reset `state.reopening` reliably in
     `reopen()`'s `finally` block, increment `state.opCount` only after reopen
@@ -94,7 +95,7 @@ errors across 27 files, `_editor/` `7.45 MB`), `uv run python
 docs/kb/housekeeping.py --check`, `uv run ruff format --check .`, `uv run pytest
 -q` (including `tests/test_editor_layout.py` exhaustive A4 bounds and
 non-overlap checks), and `uv run --with playwright --with pypdf python
-tools/editor_test.py` (checks `17a`, `22a`, `43`–`48` covering fresh Add page,
+tools/editor_test.py` (checks `17a`, `22a`, `43`–`48`, and `49h` covering fresh Add page,
 arbitrary-column table preview hard-stop & auto-width, Check step, 1-/2-line
 `DoNotScroll` with sentence punctuation, lazy `NotoSans` fallback and
 unsupported `?` fallback, Table export reopen round-trip, Edit image/table/ink

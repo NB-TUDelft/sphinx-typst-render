@@ -72,6 +72,13 @@ export function trackPlace() {
 }
 
 function keepPlace() {
+  if (state.ready && state.saveKey) {
+    const live = app().pdfViewer?._location?.pdfOpenParams?.replace(/^#/, '');
+    if (live) {
+      place = live;
+      placeKey = state.saveKey;
+    }
+  }
   if (place && placeKey) session.set(PLACE + placeKey, place);
 }
 
@@ -141,7 +148,7 @@ export async function checkForUpdate(opts = {}) {
   clearTimeout(pollTimer);
   pollTimer = null;
   if (!deferred) await offerUpdate();
-  else schedulePoll();
+  if (deferred || session.get(TRIED) === newer) schedulePoll();
   return served;
 }
 
@@ -288,8 +295,9 @@ function schedulePoll() {
   pollTimer = null;
   if (newer && !deferred && session.get(TRIED) !== newer) return;
   pollTimer = setTimeout(() => {
-    checkForUpdate().catch((err) => console.warn('[typst-editor] update check', err));
-    schedulePoll();
+    checkForUpdate()
+      .catch((err) => console.warn('[typst-editor] update check', err))
+      .finally(() => schedulePoll());
   }, nextPollDelay());
 }
 
@@ -308,7 +316,7 @@ function onVisibilityChange() {
   hiddenAt = 0;
   if (newer && !deferred) {
     void offerUpdate();
-    return;
+    if (session.get(TRIED) !== newer) return;
   }
   if (Date.now() - lastCheck >= VISIBILITY_COOLDOWN_MS) {
     checkForUpdate().catch((err) => console.warn('[typst-editor] update check', err));

@@ -421,7 +421,7 @@ async function renderPageContent(pl, page, rawChoice, pageId, { pageIndex, oldVa
   markAdded(page, cfg.kind, cfg.exercise, pageId, cfg);
 }
 
-export async function insertPage(choice) {
+async function insertPage(choice) {
   const cfg = normalizeChoice(choice);
   const at = app().pagesCount;
   const pageId = newPageId();

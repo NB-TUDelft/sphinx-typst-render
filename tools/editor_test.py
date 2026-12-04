@@ -708,7 +708,7 @@ def same_place(before, after):
 
 
 def check_add_edit_table_and_fonts(pg, cov, record, out, png_path):
-    """Add page defaults, editable table picker, Check step, 1-/2-row DoNotScroll, Noto export, Edit + Undo, and legacy compat."""
+    """Add page defaults, arbitrary-column table picker, Check step, 1-/2-row DoNotScroll, Noto export, Edit + Undo, and legacy compat."""
     # Add page always opens fresh on an empty default Image 1x1 page.
     pg.click("#lbAddPage")
     pg.click("#lbTabText")
@@ -753,10 +753,16 @@ def check_add_edit_table_and_fonts(pg, cov, record, out, png_path):
         const c2Filled = document.querySelector('.lb-ap-tb[data-t="0"] [data-r="0"][data-c="2"]').classList.contains('lb-ap-label');
         return w1 > w0 && c0Filled && c1Blank && c2Filled;
     }""")
+    # Stepping Columns down to its minimum bound (3 -> 2) disables the button without losing dialog focus; step back to 3.
+    pg.click("#lbTableColsMinus")
+    stepper_focus_ok = pg.evaluate(
+        "document.getElementById('lbTableColsMinus')?.disabled && !!document.activeElement?.closest('.lb-modal')"
+    )
+    pg.click("#lbTableColsPlus")
     record(
         "44a_table_r1_r2_and_auto_width",
-        del_pos != "absolute" and tip_ok and preview_stopped and two_line_preview_ok and r1r2_ok,
-        f"del_pos={del_pos!r}, tip={tip_ok}, stopped={preview_stopped}, two_line={two_line_preview_ok}, r1r2={r1r2_ok}",
+        del_pos != "absolute" and stepper_focus_ok and tip_ok and preview_stopped and two_line_preview_ok and r1r2_ok,
+        f"del_pos={del_pos!r}, stepper_focus={stepper_focus_ok}, tip={tip_ok}, stopped={preview_stopped}, two_line={two_line_preview_ok}, r1r2={r1r2_ok}",
     )
 
     # Clicking table 2 in preview selects Table 2 tab; long exercise title trims rows cleanly.
@@ -1113,13 +1119,17 @@ def check_reloads(pg, cov, record, version_file):
     pg.evaluate("window.typstRenderEditor.autosaveNow().then(() => true)")
     for _ in range(3):
         pg.click("#lbZoomIn")
+    pg.wait_for_function("document.getElementById('lbZoomValue')?.textContent !== '100%'", timeout=10000)
     time.sleep(0.5)
     pg.evaluate(SCROLL_END_JS)
-    time.sleep(0.5)
+    pg.wait_for_function("document.getElementById('viewerContainer').scrollTop > 0", timeout=10000)
+    time.sleep(0.6)
     before = pg.evaluate(PLACE_JS)
     cov.save()
     pg.reload()
     wait_editor(pg)
+    pg.wait_for_function("document.getElementById('viewerContainer').scrollTop > 0", timeout=10000)
+    time.sleep(0.3)
     after = pg.evaluate(PLACE_JS)
     record(
         "34_reload_returns_to_place",

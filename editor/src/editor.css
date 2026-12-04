@@ -1294,7 +1294,7 @@ body.lb-side-open #lbSide {
 	overflow-wrap: anywhere;
 }
 .lb-ap-tb[data-big] .lb-ap-cell.lb-ap-label:not(.lb-ap-h) .lb-ap-clbl {
-	white-space: normal;
+	white-space: pre-wrap;
 }
 .lb-ap-fill {
 	width: 100%;

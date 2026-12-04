@@ -62,7 +62,7 @@ the same page, zoom and scroll, nothing happens for the running release, the
 bar's Reload keeps work and place, a hidden tab updates quietly, a stale page
 reloads once without claiming an update and then only shows the bar, unsaved
 work (IndexedDB failing) blocks reload, a visible tab waits for idle after
-typing or wheel/scroll activity resets the timer, clicking `×` prevents
+typing or wheel activity resets the timer, clicking `×` prevents
 auto-reload even after hiding the tab, a newer release resets `×` deferral,
 active focused fields save before reload, blocked `sessionStorage` aborts
 auto-reload without reloading, open modals / Draw mode / the edit Undo bar

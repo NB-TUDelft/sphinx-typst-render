@@ -57,6 +57,7 @@ async function onDocumentLoaded() {
   const fresh = !state.reopening; // a file the student opened, not our own rewrite
   if (fresh) {
     // New document: per-document bookkeeping starts over.
+    state.onTransformStart?.();
     state.doc = null;
     state.filename = a.filename || 'document.pdf';
     state.opCount = 0;

@@ -287,7 +287,7 @@ function buildTableControls(ctx) {
       syncTableArrays(t);
       ctx.render();
     }),
-    $('label', { class: 'lb-ap-ck lb-ap-ck-stack' }, $('span', { class: 'lb-ap-ck-txt' }, $('span', {}, 'Large rows'), $('small', {}, 'Room for 2 lines in each row')), largeCheck),
+    $('label', { class: 'lb-ap-ck' }, $('span', { class: 'lb-ap-ck-txt' }, $('span', {}, 'Large rows'), $('small', {}, 'Room for 2 lines in each row')), largeCheck),
     $('p', { class: 'lb-ap-muted' }, 'Click any cell on the page to type a fixed heading or label. Leave any cell blank for a fill-in box. A text box fills the space below.'),
   ];
 }
@@ -341,10 +341,14 @@ function buildTablePreview(ctx, block, W, H) {
   });
   const blockPos = { ...posStyle(block, W, H), right: pct(W - (block.x + block.w), W) };
   ctx.tablePos[ti] = blockPos;
-  Object.assign(tb.style, posStyle(block, W, H), {
-    gridTemplateColumns: block.colWidths.map((w) => `${w}fr`).join(' '),
-    gridTemplateRows: block.rowHeights.map((h) => `${h}fr`).join(' '),
-  });
+  Object.assign(
+    tb.style,
+    { left: blockPos.left, top: blockPos.top, width: blockPos.width, height: blockPos.height },
+    {
+      gridTemplateColumns: block.colWidths.map((w) => `${w}fr`).join(' '),
+      gridTemplateRows: block.rowHeights.map((h) => `${h}fr`).join(' '),
+    },
+  );
 
   if (!ctx.checking && ti === ctx.s.table.cur) placeSelection(ctx.pgEl, blockPos, ti);
 
@@ -535,8 +539,8 @@ function renderAll(ctx, focusSel = null) {
     );
   }
   const target =
-    (focusSel && ctx.dlg?.querySelector(focusSel)) ||
-    (prevFocusId && ctx.dlg?.querySelector(`#${CSS.escape(prevFocusId)}`)) ||
+    (focusSel && ctx.dlg?.querySelector(`${focusSel}:not(:disabled)`)) ||
+    (prevFocusId && ctx.dlg?.querySelector(`#${CSS.escape(prevFocusId)}:not(:disabled)`)) ||
     (ctx.dlg && !ctx.dlg.contains(document.activeElement) ? ctx.dlg.querySelector('button:not(:disabled), select:not(:disabled)') : null);
   target?.focus?.();
 }
@@ -562,6 +566,7 @@ export function askAddPage({ preselect, initial = null, pageNumber = null, check
       isEdit,
       pageNumber,
       checking: false,
+      closed: false,
       submitting: false,
       font: null,
       dlg: null,
@@ -585,29 +590,34 @@ export function askAddPage({ preselect, initial = null, pageNumber = null, check
       },
       render: (focusSel) => renderAll(ctx, focusSel),
       close: (val) => {
+        if (ctx.closed) return;
+        ctx.closed = true;
         document.removeEventListener('keydown', onKey, true);
         overlay.remove();
         prev?.focus?.();
         resolve(val);
       },
       submit: async () => {
-        if (ctx.submitting) return;
+        if (ctx.submitting || ctx.closed) return;
         ctx.submitting = true;
         try {
           ctx.s.exercise = select.value;
           const out = normalizeChoice(ctx.s);
           if (out.kind === 'table') {
             ctx.font ||= await liveFont().catch(() => null);
+            if (ctx.closed) return;
             if (ctx.font) {
               const allLabels = out.table.tables.flatMap((t) => [...t.headers, ...t.labels.flat()]).join('');
               await new Promise((done) => {
                 if (!ctx.font.ensureFor(allLabels, done)) done();
               });
+              if (ctx.closed) return;
             }
           }
           if (checkLoss) {
             const msg = checkLoss(out);
             if (msg && !(await askConfirm('Some content on this page will be removed', msg, isEdit ? 'Save changes' : 'Add page', true))) return;
+            if (ctx.closed) return;
           }
           ctx.close(out);
         } finally {
