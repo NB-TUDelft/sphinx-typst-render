@@ -38,7 +38,8 @@ The project is licensed under `AGPL-3.0-or-later` from 1.0.0 (`f7dfd32`,
 Bundled third-party code keeps its own licence, and its notice ships with it:
 
 - The editor bundle carries pdf.js (Apache-2.0), pdf-lib and fontkit (MIT),
-  pako (MIT and Zlib), tslib (0BSD) and the Inter font (OFL-1.1).
+  pako (MIT and Zlib), tslib (0BSD) and the Inter and Noto Sans fonts (OFL-1.1,
+  plus wrapper packages such as `@expo-google-fonts/noto-sans` under MIT).
   `editor/build.mjs` writes their licences into the bundle's
   `THIRD_PARTY_LICENSES.txt` from esbuild's list of inputs, so a new npm
   dependency is picked up there without a hand edit. pdf.js's data files keep
