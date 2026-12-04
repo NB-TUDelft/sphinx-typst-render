@@ -750,6 +750,23 @@ def check_add_edit_table_and_fonts(pg, cov, record, out, png_path):
     )
     record("43_add_page_opens_fresh", fresh_ok, "always opens on Image 1x1 with notes")
 
+    # Moving over the image grid shows that grid on the page before it is chosen;
+    # leaving the grid shows the chosen one again.
+    slots_js = "document.querySelectorAll('#lbAddPagePreview .lb-ap-islot').length"
+    trying_js = "document.getElementById('lbAddPagePreview').classList.contains('lb-ap-trying')"
+    pg.hover("#lbGrid_2x1")
+    live = (pg.evaluate(slots_js), pg.evaluate(trying_js))
+    pg.hover("#lbAddPageExercise")
+    left = (pg.evaluate(slots_js), pg.evaluate(trying_js))
+    pg.focus("#lbGrid_2x1")
+    by_key = pg.evaluate(slots_js)
+    still_1x1 = pg.evaluate("document.getElementById('lbGrid_1x1').classList.contains('lb-chosen')")
+    record(
+        "43a_image_grid_live_preview",
+        live == (2, True) and left == (1, False) and by_key == 2 and still_1x1,
+        f"hover={live}, left={left}, focus={by_key}, chosen_kept={still_1x1}",
+    )
+
     # Table tab: 1..3 tables, arbitrary header/body cell editing, auto-width, hard stops, Check step, Back keeps choices.
     pg.click("#lbTabTable")
     # The test sheet is 170 x 135 mm, and added pages take its size: next to the
@@ -819,6 +836,18 @@ def check_add_edit_table_and_fonts(pg, cov, record, out, png_path):
     pg.click(ADD_PAGE_OK)
     pg.wait_for_selector("#lbAddPageConfirm", state="visible")
     check_clean = pg.evaluate("!document.querySelector('.lb-ap-sel') && !document.querySelector('.lb-ap-inp')")
+    # The check step looks different: controls gone, the page in the middle of
+    # the dialog, and the Go back / Insert page bar right below it.
+    check_layout = pg.evaluate("""() => {
+        const box = (sel) => document.querySelector(sel).getBoundingClientRect();
+        const dlg = box('.lb-ap-modal'), page = box('#lbAddPagePreview'), bar = box('.lb-ap-chkbar');
+        const mid = (r) => r.left + r.width / 2;
+        return getComputedStyle(document.querySelector('.lb-ap-left')).display === 'none'
+            && Math.abs(mid(page) - mid(dlg)) < 2 && bar.top >= page.bottom && bar.bottom <= dlg.bottom + 1
+            && document.getElementById('lbAddPageConfirm').textContent === 'Insert page'
+            && document.getElementById('lbAddPageBack').closest('.lb-ap-chkbar') !== null;
+    }""")
+    check_clean = check_clean and check_layout
     pg.click("#lbAddPageBack")
     back_kept = pg.input_value(h1) == "Measured voltage across resistor (mV)" and pg.input_value(r0c2) == "mV"
     pg.click(ADD_PAGE_OK)
@@ -1010,13 +1039,18 @@ def check_add_edit_table_and_fonts(pg, cov, record, out, png_path):
     pg.wait_for_selector('.lb-ap-tb[data-t="0"] [data-r="0"][data-c="1"] .lb-ap-inp', state="visible")
     pg.fill('.lb-ap-tb[data-t="0"] [data-r="0"][data-c="1"] .lb-ap-inp', "Fixed overwrite")
     pg.click(ADD_PAGE_OK)
+    apply_label = pg.text_content("#lbAddPageConfirm")
     pg.click("#lbAddPageConfirm")
     pg.wait_for_selector(CONFIRM_OK, state="visible")
     pg.click(CONFIRM_OK)
     pg.wait_for_selector("#lbEditUndoClose", state="visible", timeout=30000)
     pg.click("#lbEditUndoClose")
     undo_closed = not pg.query_selector("#lbEditUndo")
-    record("47b_edit_table_warns_and_undo_dismisses", undo_closed, "warning confirmed and x dismissed undo")
+    record(
+        "47b_edit_table_warns_and_undo_dismisses",
+        undo_closed and apply_label == "Apply changes",
+        f"warning confirmed and x dismissed undo; confirm label {apply_label!r}",
+    )
 
     # Deleting Table 1 on a 2-table page keeps Table 2's filled answer ("Keep table 2 answer") intact.
     pg.click("#lbEditPage")
