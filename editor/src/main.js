@@ -26,7 +26,7 @@ import { exportPdf, flattenedBytes } from './export.js';
 import { attachHints, keepFocusThroughZoom, MAX_ZOOM, onZoom } from './hints.js';
 import { setTestFileHook } from './images.js';
 import { deleteCurrentPage, insertBlankPage, insertImagePage } from './pages.js';
-import { checkForUpdate, isUpdateReload, returnToPlace, trackPlace, watchForUpdates } from './reload.js';
+import { checkForUpdate, isUpdateReload, reconcileUpdate, returnToPlace, trackPlace, watchForUpdates } from './reload.js';
 import { fillSidebar, markCurrent } from './sidebar.js';
 import { decoratePage } from './slots.js';
 import { AUTOSAVE_MS, app, state } from './state.js';
@@ -35,6 +35,7 @@ import { buildBar, syncMode, syncPage, syncTitle, syncZoom, updateDeleteButton }
 import { toast } from './util.js';
 
 setInterval(autosaveNow, AUTOSAVE_MS);
+state.onIdle = reconcileUpdate;
 trackPlace();
 watchForUpdates();
 
@@ -94,6 +95,7 @@ async function onDocumentLoaded() {
     await offerRestore({ quiet: isUpdateReload() });
     if (a.pdfDocument === state.doc) returnToPlace();
   }
+  reconcileUpdate();
 }
 
 // Ctrl+S downloads nothing: the work saves itself in this browser, Export PDF
@@ -124,7 +126,10 @@ bus.on('pagesloaded', () => {
   syncPage();
   syncZoom();
 });
-bus.on('annotationeditormodechanged', ({ mode }) => syncMode(mode));
+bus.on('annotationeditormodechanged', ({ mode }) => {
+  syncMode(mode);
+  reconcileUpdate();
+});
 bus.on('documentloaded', () =>
   onDocumentLoaded().catch((err) => {
     console.error('[typst-editor]', err);

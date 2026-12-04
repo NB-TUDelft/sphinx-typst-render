@@ -17,6 +17,7 @@
 // Pressing Later (×) defers auto-reload for that release.
 
 import { autosaveNow, workIsSaved } from './autosave.js';
+import { finishEditing, whenIdle } from './document.js';
 import { app, state } from './state.js';
 import { $, toast } from './util.js';
 import { assetUrl, RELEASE } from './viewer.js';
@@ -26,6 +27,7 @@ const JITTER_MS = 15 * 1000;
 const VISIBILITY_COOLDOWN_MS = 60 * 1000;
 export const IDLE_MS = 30 * 1000;
 export const HIDDEN_IDLE_MS = 5 * 1000;
+const RETRY_MS = 2000;
 
 const PLACE = 'typst-editor:place:';
 const UPDATED = 'typst-editor:updated';
@@ -43,7 +45,10 @@ const session = {
   set: (k, v) => {
     try {
       sessionStorage.setItem(k, v);
-    } catch {}
+      return sessionStorage.getItem(k) === String(v);
+    } catch {
+      return false;
+    }
   },
   del: (k) => {
     try {
@@ -66,6 +71,13 @@ export function trackPlace() {
 }
 
 function keepPlace() {
+  if (state.ready && state.saveKey && (!place || placeKey !== state.saveKey)) {
+    const v = app().pdfViewer;
+    if (v?.currentPageNumber >= 1) {
+      place = `page=${v.currentPageNumber}&zoom=${v.currentScaleValue}`;
+      placeKey = state.saveKey;
+    }
+  }
   if (place && placeKey) session.set(PLACE + placeKey, place);
 }
 
@@ -109,9 +121,12 @@ let lastCheck = 0;
 let lastActivity = Date.now();
 let hiddenAt = document.hidden ? Date.now() : 0;
 let pollTimer = null;
-let reloadTimer = null;
+let updateTimer = null;
 let reloading = null;
 const timing = { idleMs: IDLE_MS, hiddenMs: HIDDEN_IDLE_MS };
+
+const shouldPoll = () => !newer || deferred || session.get(TRIED) === newer;
+const isSafeToAutoReload = () => !document.querySelector('.lb-modal, .lb-undo') && app().pdfViewer.annotationEditorMode <= 0;
 
 // Asks the site which release it serves. Returns that release when it differs
 // from the running one, else null. Network trouble counts as no update.
@@ -131,9 +146,13 @@ export async function checkForUpdate(opts = {}) {
   if (typeof served !== 'string' || !served || served === RELEASE) return null;
   if (newer !== served) deferred = false;
   newer = served;
-  clearTimeout(pollTimer);
-  pollTimer = null;
-  await offerUpdate();
+  if (shouldPoll()) {
+    schedulePoll();
+  } else {
+    clearTimeout(pollTimer);
+    pollTimer = null;
+  }
+  reconcile();
   return served;
 }
 
@@ -147,27 +166,31 @@ function idleElapsed(now) {
 
 function canAutoReload() {
   if (!newer || deferred || !state.ready || state.busy || state.reopening) return false;
-  if (session.get(TRIED) === newer || document.querySelector('.lb-modal') || app().pdfViewer.annotationEditorMode > 0) return false;
+  if (session.get(TRIED) === newer || !isSafeToAutoReload()) return false;
   return idleElapsed(Date.now());
 }
 
-function scheduleAutoReload() {
-  clearTimeout(reloadTimer);
-  reloadTimer = null;
-  if (!newer || deferred || !state.ready || session.get(TRIED) === newer) return;
-  const now = Date.now();
-  if (document.hidden && !hiddenAt) hiddenAt = now;
-  const wait = document.hidden ? Math.max(0, timing.hiddenMs - (now - Math.max(lastActivity, hiddenAt))) : Math.max(0, timing.idleMs - (now - lastActivity));
-  reloadTimer = setTimeout(() => {
-    void reloadIfSaved(true);
-  }, wait);
+export function reconcileUpdate() {
+  reconcile();
 }
 
-// Shows the Reload bar and schedules the idle auto-reload when not deferred.
-async function offerUpdate() {
-  if (!state.ready || state.busy || state.reopening) return;
-  showUpdateBar();
-  scheduleAutoReload();
+// One state machine for the update bar and the single auto-reload timer.
+function reconcile(minWaitMs = 0) {
+  clearTimeout(updateTimer);
+  updateTimer = null;
+  if (!newer || !state.ready || state.busy || state.reopening) return;
+  if (!document.hidden && !deferred && !state.restorePending) showUpdateBar();
+  if (deferred || session.get(TRIED) === newer) {
+    schedulePoll();
+    return;
+  }
+  const now = Date.now();
+  if (document.hidden && !hiddenAt) hiddenAt = now;
+  const idleWait = document.hidden ? Math.max(0, timing.hiddenMs - (now - Math.max(lastActivity, hiddenAt))) : Math.max(0, timing.idleMs - (now - lastActivity));
+  const wait = Math.max(minWaitMs, idleWait, isSafeToAutoReload() ? 0 : RETRY_MS);
+  updateTimer = setTimeout(() => {
+    void reloadIfSaved(true);
+  }, wait);
 }
 
 // Reloads into the new release once the work is saved. Without a save, nothing
@@ -186,39 +209,30 @@ async function reloadIfSaved(byItself) {
 
 async function doReload(byItself) {
   if (byItself && !canAutoReload()) {
-    if (newer && !deferred) scheduleAutoReload();
+    reconcile(RETRY_MS);
     return false;
   }
-  if (state.otherTab || !(await saveNow())) return false;
+  if (state.otherTab || !(await saveNow())) {
+    if (byItself && !state.otherTab) reconcile(RETRY_MS);
+    return false;
+  }
   if (byItself && !canAutoReload()) {
-    if (newer && !deferred) scheduleAutoReload();
+    reconcile(RETRY_MS);
     return false;
   }
   keepPlace();
-  session.set(TRIED, newer);
+  if (!session.set(TRIED, newer) && byItself) return false;
   session.set(UPDATED, newer);
   location.reload();
   return true;
 }
 
-function waitWhileBusy() {
-  if (!state.busy) return Promise.resolve();
-  const deadline = Date.now() + 10000;
-  return new Promise((resolve) => {
-    const check = () => {
-      if (!state.busy || Date.now() >= deadline) resolve();
-      else setTimeout(check, 250);
-    };
-    setTimeout(check, 250);
-  });
-}
-
 // Saves the work now, waiting a little for a save or page change already
-// running, flushing any active drawing, and reporting whether it is saved.
+// running, committing any active field or drawing, and reporting whether it is saved.
 async function saveNow() {
-  await waitWhileBusy();
-  app().pdfViewer._layerProperties?.annotationEditorUIManager?.endCurrentEditing?.();
-  await autosaveNow();
+  if (!(await whenIdle(10000))) return false;
+  finishEditing(true);
+  await autosaveNow(false, { force: true });
   return workIsSaved();
 }
 
@@ -261,9 +275,10 @@ function showUpdateBar() {
         title: 'Later',
         onclick: () => {
           deferred = true;
-          clearTimeout(reloadTimer);
-          reloadTimer = null;
+          clearTimeout(updateTimer);
+          updateTimer = null;
           bar.remove();
+          schedulePoll();
         },
       },
       '×',
@@ -277,38 +292,37 @@ const nextPollDelay = () => CHECK_MS + Math.round((Math.random() * 2 - 1) * JITT
 function schedulePoll() {
   clearTimeout(pollTimer);
   pollTimer = null;
-  if (newer) return;
+  if (!shouldPoll()) return;
   pollTimer = setTimeout(() => {
-    checkForUpdate().catch((err) => console.warn('[typst-editor] update check', err));
-    schedulePoll();
+    checkForUpdate()
+      .catch((err) => console.warn('[typst-editor] update check', err))
+      .finally(() => schedulePoll());
   }, nextPollDelay());
 }
 
 function onActivity(e) {
   if (e.target?.closest?.('#lbUpdate')) return;
   lastActivity = Date.now();
-  if (newer && !deferred && !document.hidden) scheduleAutoReload();
+  if (newer && !deferred && !document.hidden) reconcile();
 }
 
 function onVisibilityChange() {
   if (document.hidden) {
     hiddenAt = Date.now();
-    if (newer && !deferred) void offerUpdate();
+    if (newer && !deferred) reconcile();
     return;
   }
   hiddenAt = 0;
-  if (newer) {
-    if (!deferred) void offerUpdate();
-    return;
-  }
-  if (Date.now() - lastCheck >= VISIBILITY_COOLDOWN_MS) {
+  reconcile();
+  if (shouldPoll() && Date.now() - lastCheck >= VISIBILITY_COOLDOWN_MS) {
     checkForUpdate().catch((err) => console.warn('[typst-editor] update check', err));
   }
 }
 
 // Checks when the tab is shown again (with cooldown) and every ~3 minutes.
 export function watchForUpdates() {
-  for (const ev of ['input', 'keydown', 'pointerdown']) document.addEventListener(ev, onActivity, true);
+  for (const ev of ['input', 'keydown', 'pointerdown', 'scroll']) document.addEventListener(ev, onActivity, true);
+  document.addEventListener('wheel', onActivity, { capture: true, passive: true });
   document.addEventListener('visibilitychange', onVisibilityChange);
   schedulePoll();
 }
