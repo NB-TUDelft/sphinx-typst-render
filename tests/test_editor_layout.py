@@ -15,6 +15,7 @@ NODE_CHECK = r"""
 import {
   A4,
   BLOCK_GAP,
+  DEFAULT_SUBTITLE,
   IMG_GRID_MAX,
   LABEL_H,
   LABEL_MAX,
@@ -24,8 +25,12 @@ import {
   MIN_IMG_ROW_H,
   MIN_TEXT_H,
   NUM_COL_W,
+  SUBTITLE_MAX,
+  TITLE_MAX,
   cellKey,
   cleanLabel,
+  cleanSubtitle,
+  cleanTitle,
   defaultImageBlock,
   defaultTableBlock,
   defaultTextBlock,
@@ -35,7 +40,8 @@ import {
   nextBlockId,
   normalizeSpec,
   pageSize,
-  presetBlocks,
+  pageSubtitle,
+  pageTitle,
   slotKey,
   tableColWidths,
   textKey,
@@ -129,18 +135,38 @@ const SIZES = [
   ['482x383', SMALL],
 ];
 const LONG = 'Exercise 3 › 3.1 Measurements of the long heading ' + 'word '.repeat(10);
+const LONG_SUB = 'Oscilloscope bench check for channel A and channel B ' + 'details '.repeat(8);
+
+// Empty page (0 blocks) is valid to lay out for preview, but fits=false so submission requires >= 1 block.
+const emptyLay = layoutPage({ exercise: 'Custom Heading', subtitle: 'Bench note', blocks: [] }, A4);
+if (emptyLay.fits || emptyLay.kind !== 'empty' || emptyLay.items.length !== 0 || emptyLay.usedH !== 0) {
+  throw new Error(`Unexpected empty layout: ${JSON.stringify(emptyLay)}`);
+}
+if (emptyLay.title !== 'Custom Heading' || emptyLay.subtitle !== 'Bench note') {
+  throw new Error(`Expected direct title/subtitle, got ${emptyLay.title} / ${emptyLay.subtitle}`);
+}
+if (pageTitle('Exercise 1') !== 'Exercise 1' || pageSubtitle('') !== DEFAULT_SUBTITLE) {
+  throw new Error('Bad default pageTitle / pageSubtitle');
+}
+if (defaultTextBlock().label !== '' || defaultImageBlock().label !== '' || defaultTableBlock().label !== '') {
+  throw new Error('Default blocks must not carry premade labels');
+}
+if (cleanTitle('  Custom\n Title  ') !== 'Custom Title' || cleanTitle('t'.repeat(TITLE_MAX + 20)).length !== TITLE_MAX) {
+  throw new Error('Bad cleanTitle');
+}
+if (cleanSubtitle('  Sub\n line  ') !== 'Sub line' || cleanSubtitle('s'.repeat(SUBTITLE_MAX + 20)).length !== SUBTITLE_MAX) {
+  throw new Error('Bad cleanSubtitle');
+}
 
 for (const [name, size] of SIZES) {
   const availW = size.width - 2 * MARGIN;
   for (const exercise of ['Exercise 1', LONG]) {
     for (const withLabels of [false, true]) {
       const tag = `${name} ex=${exercise.length} labels=${withLabels}`;
-      // Presets.
-      for (const preset of ['text', 'image', 'table']) {
-        const blocks = presetBlocks(preset);
-        if (layoutPage({ exercise, blocks }, size).fits) {
-          assertLayoutFits({ exercise, blocks }, `preset ${preset} ${tag}`, size);
-        }
+      // Multi-line custom subtitle shifts contentTop cleanly without overlaps.
+      const subSpec = { exercise, subtitle: withLabels ? LONG_SUB : '', blocks: [defaultTextBlock({ id: '0', label: withLabels ? 'Summary' : '' })] };
+      if (layoutPage(subSpec, size).fits) {
+        assertLayoutFits(subSpec, `subtitle ${tag}`, size);
       }
       // Text stacks with S/M/L weights.
       for (const count of [1, 2, 3, 4]) {
@@ -288,7 +314,8 @@ if (CURRENT_LAYOUT_VERSION !== 3) throw new Error(`Expected CURRENT_LAYOUT_VERSI
 
 // v3: direct fields/slots lookup (zero regex), block reordering has zero loss, dropping col/slot warns.
 const norm = normalizeSpec({
-  exercise: 'Ex 1',
+  exercise: 'Custom Bench Title',
+  subtitle: 'Session 2 · Lab B',
   blocks: [
     {
       id: '3',
@@ -313,11 +340,12 @@ if (JSON.stringify(nt.rowIds) !== '["5","6"]') throw new Error(`Bad rowIds: ${nt
 const v3Info = {
   added: true,
   kind: 'mixed',
-  exercise: 'Ex 1',
+  exercise: 'Custom Bench Title',
   id: 'pv3',
   layout: {
     v: 3,
-    exercise: 'Ex 1',
+    exercise: 'Custom Bench Title',
+    subtitle: 'Session 2 · Lab B',
     blocks: norm.blocks,
     fields: {
       [headerKey('3', '3')]: 'custom_hdr_name',
@@ -338,6 +366,9 @@ const v3Values = new Map([
 const v3Images = { 'slot:pv3_b4_r1c2': { original_width: 120, original_height: 90 } };
 const r3 = readPageData(v3Info, v3Values, [], v3Images);
 if (!r3.editable || r3.version !== 3) throw new Error('Expected editable v3');
+if (r3.initial.exercise !== 'Custom Bench Title' || r3.initial.subtitle !== 'Session 2 · Lab B') {
+  throw new Error(`v3 title/subtitle mismatch: ${JSON.stringify(r3.initial)}`);
+}
 if (r3.oldValues.get(cellKey('3', '6', '2')) !== '5.2 V') throw new Error('v3 cell value mismatch');
 if (r3.oldValues.get(textKey('5')) !== 'All stable') throw new Error('v3 notes mismatch');
 if (r3.filledSlots.get(slotKey('4', 0, 1))?.slotName !== 'pv3_b4_r1c2') throw new Error('v3 slot mismatch');

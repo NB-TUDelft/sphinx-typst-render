@@ -7,7 +7,7 @@ import { autosaveNow } from './autosave.js';
 import { config } from './config.js';
 import { askConfirm } from './dialogs.js';
 import { documentBytes, dropPageField, exerciseForPage, finishEditing, markAdded, reopen, stampImage, transform, whenIdle } from './document.js';
-import { cellKey, headerKey, layoutPage, MARGIN, normalizeSpec, pageSize, pageTitle, slotKey, textKey } from './layout.js';
+import { cellKey, headerKey, layoutPage, MARGIN, normalizeSpec, pageSize, pageSubtitle, pageTitle, slotKey, textKey } from './layout.js';
 import { CURRENT_LAYOUT_VERSION, lossMessage, pageEditability, readPageData } from './page_format.js';
 import { app, GENERAL, state } from './state.js';
 import { createFontResolver, drawRuns, fitSize, MIN_PT, PAD, wrapLines } from './text.js';
@@ -210,7 +210,7 @@ function copyLooseAnnotations(pl, oldPage, newPage) {
   }
 }
 
-async function prepareFonts(pl, spec, title) {
+async function prepareFonts(pl, spec, title, subtitle) {
   const resolver = createFontResolver(pl);
   const boldChain = resolver.chain('bold');
   const regChain = resolver.chain('regular');
@@ -219,7 +219,7 @@ async function prepareFonts(pl, spec, title) {
   const tables = spec.blocks.filter((b) => b.type === 'table');
   const headers = tables.flatMap((t) => [...t.headers, ...(t.numbered ? ['#'] : [])]).join(' ');
   const labels = tables.flatMap((t) => [...t.labels.flat(), ...(t.numbered ? ['0123456789'] : [])]).join(' ');
-  await Promise.all([boldChain.ensureFor(`${title} ${blockLabels}`), regChain.ensureFor(`Added page ${labels}`), ...(tables.length ? [serifChain.ensureFor(headers || 'A')] : [])]);
+  await Promise.all([boldChain.ensureFor(`${title} ${blockLabels}`), regChain.ensureFor(`${subtitle} ${labels}`), ...(tables.length ? [serifChain.ensureFor(headers || 'A')] : [])]);
   return { boldChain, regChain, serifChain };
 }
 
@@ -362,16 +362,21 @@ function drawTableBlock(ctx, item) {
 async function renderPageContent(pl, page, rawSpec, pageId, { pageIndex, oldValues = null, oldSlotImages = null }) {
   const spec = normalizeSpec(rawSpec);
   const { width: W, height: H } = page.getSize();
-  const title = pageTitle(spec.blocks, spec.exercise);
-  const chains = await prepareFonts(pl, spec, title);
+  const title = pageTitle(spec.exercise);
+  const subtitle = pageSubtitle(spec.subtitle);
+  const chains = await prepareFonts(pl, spec, title, subtitle);
   const cleanTitle = chains.boldChain.sanitize(title);
+  const cleanSub = chains.regChain.sanitize(subtitle);
   const headingLines = wrapLines(cleanTitle, chains.boldChain, 12, W - 2 * MARGIN);
-  const lay = layoutPage(spec, { width: W, height: H }, headingLines.length);
+  const subLines = wrapLines(cleanSub, chains.regChain, 8, W - 2 * MARGIN);
+  const lay = layoutPage(spec, { width: W, height: H }, headingLines.length, subLines.length);
 
   headingLines.forEach((ln, i) => {
     if (ln) drawRuns(page, chains.boldChain, ln, { x: lay.heading.x, y: lay.heading.yTop - i * lay.heading.lineStep, size: 12 });
   });
-  drawRuns(page, chains.regChain, 'Added page', { x: lay.heading.x, y: lay.heading.subY, size: 8, color: rgb(0.45, 0.45, 0.45) });
+  subLines.forEach((ln, i) => {
+    if (ln) drawRuns(page, chains.regChain, ln, { x: lay.heading.x, y: lay.heading.subY - i * lay.heading.subLineStep, size: 8, color: rgb(0.45, 0.45, 0.45) });
+  });
 
   const ctx = {
     pl,
@@ -399,6 +404,7 @@ async function renderPageContent(pl, page, rawSpec, pageId, { pageIndex, oldValu
   markAdded(page, lay.kind, spec.exercise, pageId, {
     v: CURRENT_LAYOUT_VERSION,
     exercise: spec.exercise,
+    subtitle: spec.subtitle,
     blocks: spec.blocks,
     fields: ctx.fields,
     slots: ctx.slots,

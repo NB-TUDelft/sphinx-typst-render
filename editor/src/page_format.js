@@ -4,10 +4,11 @@
 //   v1: 1.1.4 flexible composer ({ blocks: [...] }, 1-based field names)
 //   v2: 1.1.5 / 1.1.6 single-kind picker ({ v: 2, kind, [kind], fields, slots })
 //   v3: flexible block composer with stable IDs and explicit fields/slots maps
-import { cellKey, cleanLabel, defaultImageBlock, defaultTableBlock, defaultTextBlock, headerKey, NOTES_LABEL, nextBlockId, normalizeSpec, slotKey, textKey } from './layout.js';
+import { cellKey, cleanLabel, defaultImageBlock, defaultTableBlock, defaultTextBlock, headerKey, nextBlockId, normalizeSpec, slotKey, textKey } from './layout.js';
 
 export const CURRENT_LAYOUT_VERSION = 3;
 
+const V0_NOTES_LABEL = 'Notes';
 const VALID_BLOCK_TYPES = new Set(['text', 'image', 'table']);
 const VALID_V2_KINDS = new Set(['text', 'image', 'table']);
 
@@ -47,7 +48,7 @@ function copyIfPresent(oldValues, fieldValues, logicalKey, fieldName) {
 // v3: direct lookup from LogbookPageLayout.fields and LogbookPageLayout.slots (zero regex).
 function readV3(info, fieldValues, imagesMap, generalExercise) {
   const lay = info.layout;
-  const initial = normalizeSpec({ exercise: info.exercise || lay.exercise || generalExercise, blocks: lay.blocks });
+  const initial = normalizeSpec({ exercise: info.exercise || lay.exercise || generalExercise, subtitle: lay.subtitle || '', blocks: lay.blocks });
   const oldValues = new Map();
   for (const [key, fname] of Object.entries(lay.fields || {})) {
     copyIfPresent(oldValues, fieldValues, key, fname);
@@ -229,7 +230,7 @@ function readV0Image(fieldValues, pageSlots, oldValues, slotMap) {
   const blocks = [defaultImageBlock({ id: '0', cols: maxCol, rows: maxRow })];
   for (const [fname, val] of fieldValues) {
     if (/^added_(?:tbl_)?notes_/.test(fname) || fname.startsWith('added_text_')) {
-      blocks.push(defaultTextBlock({ id: '1', label: NOTES_LABEL, size: 'sm' }));
+      blocks.push(defaultTextBlock({ id: '1', label: V0_NOTES_LABEL, size: 'sm' }));
       oldValues.set(textKey('1'), val);
       break;
     }

@@ -1,14 +1,15 @@
 ---
 summary: >-
-  Record (`2026-12-04`): kept `1.1.4`'s flexible multi-block composer (mixing
-  Text, Image and Table blocks in vertical block cards with reordering, `#` row
-  numbers, 1–6 columns and S/M/L text weights) while merging in the useful
-  features from `1.1.5`/`1.1.6` (live hover/focus image-grid preview, in-place
-  Edit page with 30 s Undo, centred table check step, lazy Noto Sans fallback,
-  1-/2-line `DoNotScroll`, simplified reload flow); bumped `LogbookPageLayout`
-  to `v: 3` with lossless readers for `v: 0`, `v: 1` (including mixed/numbered
-  `1.1.4` pages) and `v: 2`; removed binary PDF fixtures under `tests/fixtures/`
-  in favour of dynamically built compatibility PDFs in `tools/editor_test.py`.
+  Record (`2026-12-04`): kept `1.1.4`'s flexible multi-block composer (vertical
+  block cards with reordering, `#` row numbers, 1–6 columns, S/M/L text weights)
+  and refined Add page to start blank with no premade layouts or Notes box,
+  section or custom page title (printed directly), optional custom subtitle
+  (defaulting to "Added page"), and optional per-block labels, while merging in
+  the useful features from `1.1.5`/`1.1.6` (live hover/focus image-grid preview,
+  in-place Edit page with 30 s Undo, centred table check step, lazy Noto Sans
+  fallback, 1-/2-line `DoNotScroll`, simplified reload flow); bumped
+  `LogbookPageLayout` to `v: 3` with lossless readers for `v: 0`, `v: 1` and
+  `v: 2`; removed binary PDF fixtures under `tests/fixtures/`.
 ---
 
 # Flexible composer with Edit page, live image grid, and `v: 3` layout (`2026-12-04`)
@@ -28,21 +29,29 @@ also removed from version history as test artefacts.
 
 - `editor/src/layout.js`: restored `1.1.4`'s pure flexible-block geometry
   (`blocks: [...]` of `text`, `image`, `table`, S/M/L weights, 1–6 table
-  columns, `#` row-number column, 1–15 rows, large rows, optional block
-  headings) and added `pageSize()` clamping (`300`–`3000` pt with A4 fallback),
-  monotonic block `id` / `colIds` / `rowIds`, proportional column widths across
-  typed headers and arbitrary body labels (`labels[r][c]`), and explicit
-  logical key helpers (`textKey`, `slotKey`, `headerKey`, `cellKey`).
+  columns, `#` row-number column, 1–15 rows, large rows, optional per-block
+  labels without premade layouts or Notes defaults), added direct `pageTitle()`
+  (section or custom title without `"Text/Image/Table/Page for:"` prefix) and
+  wrapping `pageSubtitle()` (custom subtitle or default `"Added page"`),
+  `pageSize()` clamping (`300`–`3000` pt with A4 fallback), monotonic block
+  `id` / `colIds` / `rowIds`, proportional column widths across typed headers
+  and arbitrary body labels (`labels[r][c]`), and explicit logical key helpers
+  (`textKey`, `slotKey`, `headerKey`, `cellKey`).
 - `editor/src/page_format.js`: bumped `CURRENT_LAYOUT_VERSION` to `3`
-  (`{ v: 3, exercise, blocks, fields, slots }`), keeping lossless readers for
-  `v: 0` (pre-`1.1.4`), `v: 1` (every `1.1.4` page, now including mixed
-  image+table, `#` numbered, and 1-column tables), and `v: 2` (`1.1.5`/`1.1.6`
-  image, text, and table pages), while safely disabling Edit on future `v > 3`.
-- `editor/src/addpage.js` & `editor/src/editor.css` (and removed
-  `editor/src/add_page.js`): unified `1.1.4`'s flexible Add-page composer to
-  support both **Add page** and **Edit page** (`initial`, `pageNumber`,
-  `checkLoss`), with live hover/focus preview on the `3 × 6` image grid
-  (`previewImageGrid`, `.lb-pv-trying` outline), live font hard-stop and
+  (`{ v: 3, exercise, subtitle?, blocks, fields, slots }`), keeping lossless
+  readers for `v: 0` (pre-`1.1.4`), `v: 1` (every `1.1.4` page, now including
+  mixed image+table, `#` numbered, and 1-column tables), and `v: 2`
+  (`1.1.5`/`1.1.6` image, text, and table pages), while safely disabling Edit
+  on future `v > 3`.
+- `editor/src/addpage.js`, `editor/src/dialogs.js` & `editor/src/editor.css`
+  (and removed `editor/src/add_page.js`): unified flexible Add/Edit page
+  composer (`initial`, `pageNumber`, `checkLoss`) that starts Add page blank
+  (`blocks: []`, requiring at least one block to insert, removing down to 0
+  blocks allowed, no premade layout presets or Notes block), offers a premade
+  section title or custom title (`#lbAddExercise` + `#lbAddTitleCustom`) plus
+  an always-available optional subtitle (`#lbAddSubtitle`) and optional label
+  per block (`#lbBlockLabel`), live hover/focus preview on the `3 × 6` image
+  grid (`previewImageGrid`, `.lb-pv-trying` outline), live font hard-stop and
   arbitrary cell labels in table previews, and the centred check step
   (`.lb-check-mode`, **Continue** → **Go back** / **Insert page** or **Apply
   changes**).
@@ -61,10 +70,11 @@ also removed from version history as test artefacts.
 **Checks.** `uv run ruff format --check .` (49 files already formatted);
 `uv run pytest --cov --cov-report=xml` (55 passed, 1 skipped — CI-only check in
 `tests/test_menu.py`); `(cd editor && pnpm run check)` (Biome 0 errors, release
-bundle `7.47 MB`, editor `1.1.6`); `(cd editor && pnpm run coverage)` (`OVERALL:
-PASS`, all checks including dynamic `v: 0`–`v: 4` compatibility round-trips;
-`editor/src` coverage: lines `96.8%`, branches `69.4%`, functions `96.4%` across
-22 files); `sonar-scanner` Quality Gate `OK` (`new_coverage` `89.8%`,
+bundle `7.48 MB`, editor `1.1.6`); `(cd editor && pnpm run coverage)` (`OVERALL:
+PASS`, all checks including empty Add-page start, premade/custom title and
+subtitle round-trips, and dynamic `v: 0`–`v: 4` compatibility; `editor/src`
+coverage: lines `97.0%`, branches `68.1%`, functions `96.4%` across 22 files);
+`sonar-scanner` Quality Gate `OK` (`new_coverage` `89.9%`,
 `new_duplicated_lines_density` `0.0%`, `new_violations` `0`,
 `new_software_quality_high_issues` `0`, total maintainability issues `21` — all
 pre-existing in untouched lines, reliability/security/blocker `0`).

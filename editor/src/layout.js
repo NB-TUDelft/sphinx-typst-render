@@ -20,17 +20,13 @@ export const NUM_COL_W = 26;
 export const MAX_TABLE_COLS = 6;
 export const MAX_TABLE_ROWS = 15;
 export const IMG_GRID_MAX = { cols: 3, rows: 6 };
-export const NOTES_LABEL = 'Notes';
+export const TITLE_MAX = 120;
+export const SUBTITLE_MAX = 120;
+export const DEFAULT_SUBTITLE = 'Added page';
 
 const PAGE_MIN = 300;
 const PAGE_MAX = 3000;
 const TEXT_WEIGHTS = { sm: 0.45, md: 1.5, lg: 3.2 };
-const TITLE_PREFIX = {
-  text: 'Text for: ',
-  image: 'Image for: ',
-  table: 'Table for: ',
-  mixed: 'Page for: ',
-};
 
 const clamp = (n, lo, hi, fallback = lo) => {
   const v = Math.trunc(Number(n));
@@ -49,6 +45,17 @@ export function pageSize(width, height) {
 export function cleanLabel(v, fallback = '') {
   if (typeof v !== 'string') return fallback;
   return v.replace(/\s+/g, ' ').trim().slice(0, LABEL_MAX);
+}
+
+export function cleanTitle(v, fallback = 'General / other') {
+  if (typeof v !== 'string') return fallback;
+  const s = v.replace(/\s+/g, ' ').trim().slice(0, TITLE_MAX);
+  return s || fallback;
+}
+
+export function cleanSubtitle(v) {
+  if (typeof v !== 'string') return '';
+  return v.replace(/\s+/g, ' ').trim().slice(0, SUBTITLE_MAX);
 }
 
 // Logical field and image-slot keys used in v3 LogbookPageLayout.
@@ -171,18 +178,14 @@ export function normalizeSpec(raw = {}) {
     return normalizeBlock(rawBlock, id);
   });
   return {
-    exercise: String(raw.exercise || 'General / other'),
+    exercise: cleanTitle(raw.exercise),
+    subtitle: cleanSubtitle(raw.subtitle),
     blocks,
   };
 }
 
-export function presetBlocks(preset) {
-  if (preset === 'image') return [defaultImageBlock({ id: '0', cols: 1, rows: 1 }), defaultTextBlock({ id: '1', label: NOTES_LABEL, size: 'sm' })];
-  if (preset === 'table') return [defaultTableBlock({ id: '0', cols: 3, rows: 4 }), defaultTextBlock({ id: '1', label: NOTES_LABEL, size: 'sm' })];
-  return [defaultTextBlock({ id: '0' })];
-}
-
 export function pageKind(blocks) {
+  if (!blocks.length) return 'empty';
   const hasImage = blocks.some((b) => b.type === 'image');
   const hasTable = blocks.some((b) => b.type === 'table');
   if (hasImage && hasTable) return 'mixed';
@@ -191,18 +194,19 @@ export function pageKind(blocks) {
   return 'text';
 }
 
-export function pageTitle(blocks, exercise) {
-  return `${TITLE_PREFIX[pageKind(blocks)]}${exercise || 'General / other'}`;
+export function pageTitle(exercise) {
+  return cleanTitle(exercise);
 }
 
-// Conservative line-count estimate for the 12 pt bold heading when the real
-// embedded font is not loaded (used by the live preview; pages.js passes the
-// exact wrapped line count).
-export function estimateHeadingLines(title, availW) {
-  const maxChars = Math.max(8, Math.floor(availW / 6.8));
+export function pageSubtitle(subtitle) {
+  return cleanSubtitle(subtitle) || DEFAULT_SUBTITLE;
+}
+
+function estimateLines(text, availW, charPt) {
+  const maxChars = Math.max(8, Math.floor(availW / charPt));
   let lines = 1;
   let len = 0;
-  for (const word of String(title || '').split(/\s+/)) {
+  for (const word of String(text || '').split(/\s+/)) {
     const add = len === 0 ? word.length : word.length + 1;
     if (len > 0 && len + add > maxChars) {
       lines++;
@@ -217,6 +221,12 @@ export function estimateHeadingLines(title, availW) {
   }
   return lines;
 }
+
+// Conservative line-count estimates for the 12 pt bold heading and 8 pt subtitle
+// when the real embedded font is not loaded (used by the live preview; pages.js
+// passes the exact wrapped line counts).
+export const estimateHeadingLines = (title, availW) => estimateLines(title, availW, 6.8);
+export const estimateSubtitleLines = (subtitle, availW) => estimateLines(subtitle, availW, 4.6);
 
 export function maxTableCols(availW, numbered = false) {
   const dataW = availW - (numbered ? NUM_COL_W : 0);
@@ -434,16 +444,19 @@ function buildTableItem(index, block, m, top, height, availW) {
   };
 }
 
-export function layoutPage(rawSpec, size, headingLines) {
+export function layoutPage(rawSpec, size, headingLines, subtitleLines) {
   const { width: W, height: H } = pageSize(size?.width, size?.height);
   const availW = W - 2 * MARGIN;
-  const spec = Array.isArray(rawSpec?.blocks) && rawSpec.blocks.length ? normalizeSpec(rawSpec) : { exercise: String(rawSpec?.exercise || 'General / other'), blocks: [] };
+  const spec = Array.isArray(rawSpec?.blocks) && rawSpec.blocks.length ? normalizeSpec(rawSpec) : { exercise: cleanTitle(rawSpec?.exercise), subtitle: cleanSubtitle(rawSpec?.subtitle), blocks: [] };
   const blocks = spec.blocks;
   const kind = pageKind(blocks);
-  const title = pageTitle(blocks, spec.exercise);
+  const title = pageTitle(spec.exercise);
+  const subtitle = pageSubtitle(spec.subtitle);
   const lines = headingLines ?? estimateHeadingLines(title, availW);
+  const subLines = subtitleLines ?? estimateSubtitleLines(subtitle, availW);
+  const subLineStep = 11;
   const subY = H - MARGIN - 12 - lines * 15 - 2;
-  const contentTop = subY - 12;
+  const contentTop = subY - (subLines - 1) * subLineStep - 12;
   const contentBottom = MARGIN;
   const availH = contentTop - contentBottom;
 
@@ -476,7 +489,8 @@ export function layoutPage(rawSpec, size, headingLines) {
     H,
     kind,
     title,
-    heading: { x: MARGIN, yTop: H - MARGIN - 12, lineStep: 15, subY, lines },
+    subtitle,
+    heading: { x: MARGIN, yTop: H - MARGIN - 12, lineStep: 15, subY, subLineStep, lines, subLines },
     availW,
     contentTop,
     contentBottom,

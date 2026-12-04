@@ -4,7 +4,7 @@
 // built from layout.js, with live image-grid hover preview and a centred
 // check step for tables.
 
-import { askConfirm, exerciseSelect, trapFocus } from './dialogs.js';
+import { askConfirm, CUSTOM_TITLE, exerciseSelect, trapFocus } from './dialogs.js';
 import { liveFont } from './hints.js';
 import {
   CELL_INSET,
@@ -24,8 +24,9 @@ import {
   normalizeSpec,
   normalizeTable,
   pageSize,
-  presetBlocks,
   ROW_H,
+  SUBTITLE_MAX,
+  TITLE_MAX,
   tableColWidths,
   toPct,
 } from './layout.js';
@@ -62,7 +63,9 @@ const pctStyle = (box) => ({
 });
 
 const contentW = (st) => st.pageSize.width - 2 * MARGIN;
-const canFit = (st, blocks) => layoutPage({ exercise: st.exercise, blocks }, st.pageSize).fits;
+const resolvedTitle = (st) => (st.titleMode === 'custom' ? st.customTitle.trim() : st.selectEl?.value || st.exercise);
+const layoutSpec = (st, blocks = st.blocks) => ({ exercise: resolvedTitle(st) || 'Custom title…', subtitle: st.subtitle, blocks });
+const canFit = (st, blocks) => layoutPage(layoutSpec(st, blocks), st.pageSize).fits;
 const boldMeasurer = (font) => ({ widthOfTextAtSize: (s, size) => font.widthOfTextAtSize(s, size, true) });
 
 function cellFits(t, dataWidths, font, isHeader, r, c) {
@@ -163,33 +166,12 @@ function fitNewTable(st) {
   return null;
 }
 
-// Pick a preset layout guaranteed to fit on this page size.
-function fitPreset(st, kind) {
-  const blocks = presetBlocks(kind);
-  if (canFit(st, blocks)) return blocks;
-  if (kind === 'table') {
-    for (let rows = 3; rows >= 1; rows--) {
-      const smaller = [defaultTableBlock({ id: '0', cols: 3, rows }), defaultTextBlock({ id: '1', label: 'Notes', size: 'sm' })];
-      if (canFit(st, smaller)) return smaller;
-    }
-    return [defaultTableBlock({ id: '0', cols: 3, rows: 2 })];
-  }
-  return [blocks[0]];
-}
-
 function blockSummary(block) {
   if (block.type === 'image') return `Images ${block.cols}×${block.rows}`;
   if (block.type === 'table') return `Table ${block.cols}×${block.rows}`;
   const sizeNames = { sm: 'Small', md: 'Medium', lg: 'Large' };
   const base = block.label?.trim() ? `Text · ${block.label.trim()}` : 'Text box';
   return `${base} (${sizeNames[block.size] || 'Medium'})`;
-}
-
-function activePreset(blocks) {
-  if (blocks.length === 1 && blocks[0].type === 'text' && !blocks[0].label) return 'text';
-  if (blocks.length === 2 && blocks[0].type === 'image' && blocks[1].type === 'text') return 'image';
-  if (blocks.length === 2 && blocks[0].type === 'table' && blocks[1].type === 'text') return 'table';
-  return null;
 }
 
 function updateBlock(st, index, patch, fullRender = true) {
@@ -213,9 +195,8 @@ function moveBlock(st, index, delta) {
 }
 
 function removeBlock(st, index) {
-  if (st.blocks.length <= 1) return;
   st.blocks = st.blocks.filter((_, i) => i !== index);
-  st.selected = Math.min(st.selected, st.blocks.length - 1);
+  st.selected = st.blocks.length ? Math.min(st.selected, st.blocks.length - 1) : -1;
   renderCompose(st);
 }
 
@@ -226,49 +207,6 @@ function addBlock(st, block) {
   st.blocks = next;
   st.selected = next.length - 1;
   renderCompose(st);
-}
-
-function renderPresets(st) {
-  const cur = activePreset(st.blocks);
-  const defs = [
-    ['text', 'lbPresetText', 'Text', 'text'],
-    ['image', 'lbPresetImage', 'Images', 'image'],
-    ['table', 'lbPresetTable', 'Table', 'table'],
-  ];
-  return $(
-    'div',
-    { class: 'lb-presets', role: 'group', 'aria-label': 'Quick layouts' },
-    ...defs.map(([key, id, label, ic]) =>
-      $(
-        'button',
-        {
-          id,
-          type: 'button',
-          class: `lb-preset-btn${cur === key ? ' lb-on' : ''}`,
-          'aria-pressed': String(cur === key),
-          onclick: () => {
-            // In Edit mode, assign fresh block IDs when replacing the whole page with a preset
-            // so loss detection accurately flags any previously filled content that will be dropped.
-            const raw = fitPreset(st, key);
-            if (st.isEdit) {
-              const used = st.blocks.map((b) => b.id);
-              st.blocks = raw.map((b) => {
-                const freshId = nextSeqId(used);
-                used.push(freshId);
-                return { ...b, id: freshId };
-              });
-            } else {
-              st.blocks = raw;
-            }
-            st.selected = 0;
-            renderCompose(st);
-          },
-        },
-        miniIcon(ic),
-        $('span', {}, label),
-      ),
-    ),
-  );
 }
 
 function renderAddButtons(st) {
@@ -321,11 +259,11 @@ function renderLabelInput(st, block, index, placeholder) {
     class: 'lb-text-input',
     value: block.label || '',
     placeholder,
-    'aria-label': 'Block heading',
+    'aria-label': 'Block label',
   });
   if (!canStart) {
     input.disabled = true;
-    input.title = 'No room for a heading. Make room on the page first.';
+    input.title = 'No room for a label. Make room on the page first.';
   }
   input.addEventListener('input', () => {
     const hadLabel = Boolean(st.blocks[index].label?.trim());
@@ -345,7 +283,7 @@ function renderLabelInput(st, block, index, placeholder) {
       if (lbl) lbl.textContent = val.trim();
     }
   });
-  return $('label', { class: 'lb-sub-field' }, $('span', {}, 'Heading (optional)'), input);
+  return $('label', { class: 'lb-sub-field' }, $('span', {}, 'Label (optional)'), input);
 }
 
 function renderTextControls(st, block, index) {
@@ -375,7 +313,7 @@ function renderTextControls(st, block, index) {
   return $(
     'div',
     { class: 'lb-block-body' },
-    renderLabelInput(st, block, index, 'e.g. Notes, Observations'),
+    renderLabelInput(st, block, index, 'e.g. Observations, Calculations'),
     $(
       'div',
       { class: 'lb-sub-field' },
@@ -586,7 +524,7 @@ function renderBlockCard(st, block, index) {
       { class: 'lb-block-acts' },
       actionBtn('move-up', 'Move block up', 'up', index === 0, () => moveBlock(st, index, -1)),
       actionBtn('move-down', 'Move block down', 'down', index === st.blocks.length - 1, () => moveBlock(st, index, 1)),
-      actionBtn('remove', 'Remove block', 'close', st.blocks.length <= 1, () => removeBlock(st, index)),
+      actionBtn('remove', 'Remove block', 'close', false, () => removeBlock(st, index)),
     ),
   );
   const card = $('div', { class: `lb-block-card${selected ? ' lb-selected' : ''}`, 'data-block-index': index }, header);
@@ -616,7 +554,7 @@ function showCellTip(st, sheet, cellEl, msg = CELL_TIP) {
 // Update only the horizontal cell positions of one table when labels widen a column,
 // keeping input focus undisturbed.
 function syncTableColumns(st, blockIndex) {
-  const lay = layoutPage({ exercise: st.exercise, blocks: st.blocks }, st.pageSize);
+  const lay = layoutPage(layoutSpec(st), st.pageSize);
   const item = lay.items[blockIndex];
   if (item?.type !== 'table') return;
   const wrap = st.previewEl.querySelector(`.lb-pv-table[data-block-index="${blockIndex}"]`);
@@ -856,7 +794,7 @@ function updatePreviewMeta(st, lay, blocks, checkMode) {
   if (st.usageEl) {
     const pct = Math.min(100, Math.round((lay.usedH / Math.max(1, lay.availH)) * 100));
     const n = blocks.length;
-    st.usageEl.textContent = `${n} block${n > 1 ? 's' : ''} · ${pct}% of page`;
+    st.usageEl.textContent = `${n} block${n === 1 ? '' : 's'} · ${pct}% of page`;
   }
   if (!st.capEl) return;
   if (checkMode) st.capEl.textContent = 'Final check · fixed labels are shown as text';
@@ -866,31 +804,54 @@ function updatePreviewMeta(st, lay, blocks, checkMode) {
 
 function renderPreviewPane(st, checkMode, blocksOverride = null) {
   const blocks = blocksOverride || st.blocks;
-  const lay = layoutPage({ exercise: st.exercise, blocks }, st.pageSize);
+  const lay = layoutPage(layoutSpec(st, blocks), st.pageSize);
   const sheet = $('div', { id: 'lbAddPagePreview', class: `lb-page-preview${checkMode ? ' lb-pv-check' : ''}`, 'data-mode': checkMode ? 'check' : 'edit' });
   sheet.style.aspectRatio = `${lay.W} / ${lay.H}`;
   sheet.style.setProperty('--pv-w', String(lay.W));
 
-  const head = $('div', { class: 'lb-pv-heading' }, lay.title);
+  const missingCustom = st.titleMode === 'custom' && !st.customTitle.trim();
+  const head = $('div', { class: `lb-pv-heading${missingCustom ? ' lb-pv-heading-empty' : ''}` }, missingCustom ? 'Custom title…' : lay.title);
   Object.assign(head.style, {
     left: `${(lay.heading.x / lay.W) * 100}%`,
     right: `${(lay.heading.x / lay.W) * 100}%`,
     top: `${((lay.H - lay.heading.yTop - 12) / lay.H) * 100}%`,
   });
-  const sub = $('div', { class: 'lb-pv-sub' }, 'Added page');
+  const sub = $('div', { class: 'lb-pv-sub' }, lay.subtitle);
   Object.assign(sub.style, {
     left: `${(lay.heading.x / lay.W) * 100}%`,
+    right: `${(lay.heading.x / lay.W) * 100}%`,
     top: `${((lay.H - lay.heading.subY - 8) / lay.H) * 100}%`,
   });
   sheet.append(head, sub);
+  if (!blocks.length) {
+    const empty = $('div', { class: 'lb-pv-empty' }, 'Empty page — add blocks on the left');
+    Object.assign(empty.style, pctStyle(toPct([MARGIN, lay.contentBottom, lay.W - MARGIN, lay.contentTop], lay.W, lay.H)));
+    sheet.append(empty);
+  }
   for (const item of lay.items) appendPreviewItem(st, sheet, lay, item, checkMode);
   st.previewStageEl.replaceChildren(sheet);
   updatePreviewMeta(st, lay, blocks, checkMode);
 }
 
 function renderControlsPane(st) {
-  const list = $('div', { class: 'lb-block-list' }, ...st.blocks.map((b, i) => renderBlockCard(st, b, i)));
-  st.controlsEl.replaceChildren(renderPresets(st), renderAddButtons(st), list);
+  const body = st.blocks.length
+    ? $('div', { class: 'lb-block-list' }, ...st.blocks.map((b, i) => renderBlockCard(st, b, i)))
+    : $('p', { class: 'lb-empty-blocks' }, 'No blocks yet. Add a Text, Images, or Table block above.');
+  st.controlsEl.replaceChildren(renderAddButtons(st), body);
+}
+
+function submitBlockReason(st) {
+  if (!st.blocks.length) return 'Add at least one block first';
+  if (st.titleMode === 'custom' && !st.customTitle.trim()) return 'Enter a custom page title';
+  return null;
+}
+
+function syncOkButton(st) {
+  const btn = st.okBtn;
+  if (!btn) return;
+  const reason = submitBlockReason(st);
+  btn.disabled = Boolean(reason);
+  btn.title = reason || '';
 }
 
 async function ensureTableLabelsFont(st, out) {
@@ -905,11 +866,14 @@ async function ensureTableLabelsFont(st, out) {
 }
 
 async function submitComposer(st) {
-  if (st.submitting || st.closed) return;
+  if (st.submitting || st.closed || submitBlockReason(st)) return;
   st.submitting = true;
   try {
-    st.exercise = st.selectEl.value;
-    const out = normalizeSpec({ exercise: st.exercise, blocks: structuredClone(st.blocks) });
+    const out = normalizeSpec({
+      exercise: resolvedTitle(st),
+      subtitle: st.subtitle,
+      blocks: structuredClone(st.blocks),
+    });
     await ensureTableLabelsFont(st, out);
     if (st.closed) return;
     if (st.checkLoss) {
@@ -946,29 +910,29 @@ function renderCompose(st, focusSel = null) {
 
   const hasTable = st.blocks.some((b) => b.type === 'table');
   const okLabel = composeOkLabel(hasTable, st.isEdit);
-  st.actionsEl.replaceChildren(
-    $('button', { id: 'lbAddCancel', type: 'button', class: 'lb-btn', onclick: () => st.close(null) }, 'Cancel'),
-    $(
-      'button',
-      {
-        id: 'lbAddOk',
-        type: 'button',
-        class: 'lb-btn lb-primary',
-        onclick: () => {
-          st.exercise = st.selectEl.value;
-          if (st.blocks.some((b) => b.type === 'table')) renderCheck(st);
-          else void submitComposer(st);
-        },
+  const okBtn = $(
+    'button',
+    {
+      id: 'lbAddOk',
+      type: 'button',
+      class: 'lb-btn lb-primary',
+      onclick: () => {
+        if (submitBlockReason(st)) return;
+        if (st.blocks.some((b) => b.type === 'table')) renderCheck(st);
+        else void submitComposer(st);
       },
-      okLabel,
-    ),
+    },
+    okLabel,
   );
+  st.okBtn = okBtn;
+  syncOkButton(st);
+  st.actionsEl.replaceChildren($('button', { id: 'lbAddCancel', type: 'button', class: 'lb-btn', onclick: () => st.close(null) }, 'Cancel'), okBtn);
   st.chkBarEl.replaceChildren();
 
   const target =
     (focusSel && st.dlg.querySelector(`${focusSel}:not(:disabled)`)) ||
     (prevFocusId && st.dlg.querySelector(`#${CSS.escape(prevFocusId)}:not(:disabled)`)) ||
-    (!st.dlg.contains(document.activeElement) ? st.dlg.querySelector('button:not(:disabled), select:not(:disabled)') : null);
+    (!st.dlg.contains(document.activeElement) ? st.dlg.querySelector('select:not(:disabled), button:not(:disabled)') : null);
   target?.focus?.();
 }
 
@@ -998,6 +962,73 @@ function renderCheck(st) {
   document.getElementById('lbAddConfirm')?.focus();
 }
 
+function applyHeaderInput(st, input, key) {
+  const prev = st[key];
+  const prevLay = layoutPage(layoutSpec(st), st.pageSize);
+  st[key] = input.value;
+  const nextLay = layoutPage(layoutSpec(st), st.pageSize);
+  const grew = nextLay.heading.lines > prevLay.heading.lines || nextLay.heading.subLines > prevLay.heading.subLines;
+  if (grew && st.blocks.length > 0 && !nextLay.fits) {
+    st[key] = prev;
+    input.value = prev;
+    return;
+  }
+  renderControlsPane(st);
+  renderPreviewPane(st, false);
+  syncOkButton(st);
+}
+
+function buildHeaderRow(st, initialTitle) {
+  const select = exerciseSelect(initialTitle, { allowCustom: true });
+  select.id = 'lbAddExercise';
+  st.selectEl = select;
+  st.titleMode = select.value === CUSTOM_TITLE ? 'custom' : 'premade';
+  st.customTitle = st.titleMode === 'custom' ? initialTitle : '';
+  if (st.titleMode === 'premade') st.exercise = select.value;
+
+  const customInput = $('input', {
+    id: 'lbAddTitleCustom',
+    type: 'text',
+    class: 'lb-text-input',
+    maxlength: String(TITLE_MAX),
+    autocomplete: 'off',
+    value: st.customTitle,
+    placeholder: 'Enter custom page title',
+    'aria-label': 'Custom page title',
+  });
+  customInput.hidden = st.titleMode !== 'custom';
+  customInput.addEventListener('input', () => applyHeaderInput(st, customInput, 'customTitle'));
+
+  select.addEventListener('change', () => {
+    st.titleMode = select.value === CUSTOM_TITLE ? 'custom' : 'premade';
+    if (st.titleMode === 'premade') st.exercise = select.value;
+    customInput.hidden = st.titleMode !== 'custom';
+    renderControlsPane(st);
+    renderPreviewPane(st, false);
+    syncOkButton(st);
+    if (st.titleMode === 'custom') customInput.focus();
+  });
+
+  const subInput = $('input', {
+    id: 'lbAddSubtitle',
+    type: 'text',
+    class: 'lb-text-input',
+    maxlength: String(SUBTITLE_MAX),
+    autocomplete: 'off',
+    value: st.subtitle,
+    placeholder: 'Defaults to “Added page”',
+    'aria-label': 'Page subtitle',
+  });
+  subInput.addEventListener('input', () => applyHeaderInput(st, subInput, 'subtitle'));
+
+  return $(
+    'div',
+    { class: 'lb-add-meta' },
+    $('div', { class: 'lb-field lb-add-title' }, $('label', { for: 'lbAddExercise' }, 'Page title'), select, customInput),
+    $('label', { class: 'lb-field lb-add-subtitle' }, $('span', {}, 'Subtitle (optional)'), subInput),
+  );
+}
+
 // Opens the flexible Add/Edit page composer modal.
 // Accepts { preselect, initial, pageNumber, checkLoss, pageSize }.
 export function askAddPage({ preselect, initial = null, pageNumber = null, checkLoss = null, pageSize: size = null } = {}) {
@@ -1006,11 +1037,15 @@ export function askAddPage({ preselect, initial = null, pageNumber = null, check
     const isEdit = Boolean(initial);
     const resolvedSize = pageSize(size?.width, size?.height);
     const initSpec = initial ? normalizeSpec({ ...initial, exercise: initial.exercise || preselect }) : null;
+    const initialTitle = initSpec?.exercise || preselect || GENERAL;
 
     const st = {
-      exercise: initSpec?.exercise || preselect || GENERAL,
-      blocks: initSpec ? structuredClone(initSpec.blocks) : presetBlocks('text'),
-      selected: 0,
+      exercise: initialTitle,
+      titleMode: 'premade',
+      customTitle: '',
+      subtitle: initSpec?.subtitle || '',
+      blocks: initSpec ? structuredClone(initSpec.blocks) : [],
+      selected: initSpec ? 0 : -1,
       isEdit,
       pageNumber,
       checkLoss,
@@ -1021,6 +1056,7 @@ export function askAddPage({ preselect, initial = null, pageNumber = null, check
       pageSize: resolvedSize,
       close: null,
       dlg: null,
+      okBtn: null,
       titleEl: $('h2', {}, isEdit ? `Edit page ${pageNumber}` : 'Add page'),
       usageEl: $('span', { class: 'lb-add-usage' }, ''),
       headEl: null,
@@ -1039,16 +1075,7 @@ export function askAddPage({ preselect, initial = null, pageNumber = null, check
       actionsEl: $('div', { class: 'lb-modal-actions' }),
     };
 
-    const select = exerciseSelect(st.exercise);
-    select.id = 'lbAddExercise';
-    st.selectEl = select;
-    st.exercise = select.value;
-    select.addEventListener('change', () => {
-      st.exercise = select.value;
-      renderPreviewPane(st, false);
-    });
-    st.topRowEl = $('label', { class: 'lb-field lb-add-exercise' }, $('span', {}, 'Which exercise is it for?'), select);
-
+    st.topRowEl = buildHeaderRow(st, initialTitle);
     st.headEl = $('div', { class: 'lb-add-head' }, st.titleEl, st.usageEl);
     st.previewEl = $('div', { class: 'lb-add-preview-wrap' }, st.chkHeadEl, st.previewStageEl, st.capEl, st.chkBarEl);
     const body = $('div', { class: 'lb-add-body' }, st.controlsEl, st.previewEl);
@@ -1095,9 +1122,8 @@ export function askAddPage({ preselect, initial = null, pageNumber = null, check
         /* fallback: preview still renders without live font metrics */
       });
 
-    if (!isEdit) st.blocks = fitPreset(st, 'text');
     renderCompose(st);
     document.body.append(overlay);
-    select.focus();
+    st.selectEl.focus();
   });
 }

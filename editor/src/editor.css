@@ -575,12 +575,16 @@ body.lb-custom .annotationLayer :is(.textWidgetAnnotation, .choiceWidgetAnnotati
 .lb-btn:hover {
 	background: var(--lb-chip);
 }
+.lb-btn:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
 .lb-btn.lb-primary {
 	background: var(--lb-navy);
 	color: oklch(100% 0 none);
 	box-shadow: 0 1px 2px oklch(25.53% 0.0621 255.5 / 0.3);
 }
-.lb-btn.lb-primary:hover {
+.lb-btn.lb-primary:hover:not(:disabled) {
 	background: var(--lb-navy-hover);
 }
 .lb-btn.lb-danger {
@@ -955,11 +959,12 @@ body.lb-side-open #lbSide {
 	margin-bottom: 10px;
 }
 .lb-add-head[hidden],
-.lb-add-exercise[hidden],
+.lb-add-meta[hidden],
 .lb-add-controls[hidden],
 .lb-modal-actions[hidden],
 .lb-chkhd[hidden],
-.lb-chkbar[hidden] {
+.lb-chkbar[hidden],
+.lb-add-title input[hidden] {
 	display: none;
 }
 .lb-add-head h2 {
@@ -972,8 +977,20 @@ body.lb-side-open #lbSide {
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
 }
-.lb-add-exercise {
+.lb-add-meta {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 10px 14px;
+	align-items: start;
 	margin-bottom: 14px;
+}
+.lb-add-meta .lb-field {
+	margin-top: 0;
+}
+@media (max-width: 640px) {
+	.lb-add-meta {
+		grid-template-columns: 1fr;
+	}
 }
 .lb-add-body {
 	display: grid;
@@ -998,42 +1015,16 @@ body.lb-side-open #lbSide {
 	overflow-y: auto;
 	padding: 2px;
 }
-.lb-presets {
-	display: grid;
-	grid-template-columns: repeat(3, 1fr);
-	gap: 4px;
-	padding: 4px;
-	background: var(--lb-chip);
+.lb-empty-blocks {
+	margin: 0;
+	padding: 18px 14px;
 	border-radius: 12px;
-}
-.lb-preset-btn {
-	all: unset;
-	box-sizing: border-box;
-	cursor: pointer;
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	gap: 6px;
-	height: 34px;
-	padding: 0 8px;
-	border-radius: 8px;
-	font: 600 12.5px / 1 var(--lb-font);
+	border: 1.5px dashed var(--lb-line);
+	background: oklch(98.8% 0.002 260);
+	font: 500 12.5px / 1.45 var(--lb-font);
 	color: var(--lb-muted);
-	transition:
-		background-color 0.14s ease-out,
-		color 0.14s ease-out,
-		box-shadow 0.14s ease-out;
-}
-.lb-preset-btn:hover {
-	color: var(--lb-ink);
-	background: oklch(100% 0 none / 0.6);
-}
-.lb-preset-btn.lb-on {
-	background: oklch(100% 0 none);
-	color: var(--lb-ink);
-	box-shadow:
-		0 1px 2px rgba(16, 24, 40, 0.1),
-		0 0 0 1px var(--lb-line);
+	text-align: center;
+	text-wrap: pretty;
 }
 .lb-add-row {
 	display: flex;
@@ -1154,7 +1145,6 @@ body.lb-side-open #lbSide {
 	background: oklch(95.6% 0.0187 25.6);
 	color: var(--lb-danger);
 }
-.lb-preset-btn svg,
 .lb-add-chip svg,
 .lb-block-select svg,
 .lb-icon-btn svg {
@@ -1190,6 +1180,10 @@ body.lb-side-open #lbSide {
 }
 .lb-text-input:disabled {
 	opacity: 0.5;
+}
+.lb-add-meta .lb-select,
+.lb-add-meta .lb-text-input {
+	height: 36px;
 }
 .lb-seg {
 	display: grid;
@@ -1268,7 +1262,7 @@ body.lb-side-open #lbSide {
 	min-width: 24px;
 	text-align: center;
 }
-.lb-add-modal :is(.lb-preset-btn, .lb-add-chip, .lb-block-select, .lb-icon-btn, .lb-seg-btn, .lb-step-btn, .lb-text-input):focus-visible {
+.lb-add-modal :is(.lb-add-chip, .lb-block-select, .lb-icon-btn, .lb-seg-btn, .lb-step-btn, .lb-text-input):focus-visible {
 	outline: 2px solid var(--lb-accent);
 	outline-offset: 1px;
 }
@@ -1441,11 +1435,32 @@ body.lb-side-open #lbSide {
 	overflow-wrap: break-word;
 	pointer-events: none;
 }
+.lb-pv-heading-empty {
+	color: var(--lb-muted);
+	font-style: italic;
+	font-weight: 500;
+}
 .lb-pv-sub {
 	position: absolute;
-	font: 400 calc(8 / var(--pv-w, 595.28) * 100cqw) / 1 var(--lb-font);
+	font: 400 calc(8 / var(--pv-w, 595.28) * 100cqw) / 1.35 var(--lb-font);
 	color: oklch(53% 0.008 260);
+	overflow-wrap: break-word;
 	pointer-events: none;
+}
+.lb-pv-empty {
+	position: absolute;
+	box-sizing: border-box;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 12px;
+	border: 1.5px dashed oklch(83% 0.012 258);
+	border-radius: 4px;
+	font: 500 calc(9.5 / var(--pv-w, 595.28) * 100cqw) / 1.3 var(--lb-font);
+	color: var(--lb-muted);
+	text-align: center;
+	pointer-events: none;
+	user-select: none;
 }
 .lb-pv-label {
 	position: absolute;

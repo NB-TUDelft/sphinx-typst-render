@@ -62,23 +62,30 @@ export function modal(title, body, actions, label) {
   });
 }
 
-// The exercise picker for added pages: sections, with their sub-parts indented.
-export function exerciseSelect(preselect) {
-  const seen = new Set(),
-    opts = [];
+export const CUSTOM_TITLE = '__lb_custom__';
+
+// The title picker for added pages: document sections (indented), General / other,
+// and optionally a "Custom title…" choice.
+export function exerciseSelect(preselect, { allowCustom = false } = {}) {
+  const seen = new Set();
+  const opts = [];
   for (const e of [...state.exercises, { title: GENERAL, label: GENERAL, depth: 0 }]) {
     if (seen.has(e.title)) continue;
     seen.add(e.title);
-    const o = $('option', { value: e.title }, '\u00a0\u00a0\u00a0\u00a0'.repeat(e.depth || 0) + (e.label || e.title));
+    const o = $('option', { value: e.title }, `${'\u00a0\u00a0\u00a0\u00a0'.repeat(e.depth || 0)}${e.label || e.title}`);
     if (e.title === preselect) o.selected = true;
     opts.push(o);
   }
-  if (preselect && !seen.has(preselect)) {
+  if (allowCustom) {
+    const customOpt = $('option', { value: CUSTOM_TITLE }, 'Custom title…');
+    if (preselect && !seen.has(preselect)) customOpt.selected = true;
+    opts.push(customOpt);
+  } else if (preselect && !seen.has(preselect)) {
     const custom = $('option', { value: preselect }, preselect);
     custom.selected = true;
     opts.unshift(custom);
   }
-  return $('select', { class: 'lb-select', 'aria-label': 'Exercise' }, ...opts);
+  return $('select', { class: 'lb-select', 'aria-label': 'Page title' }, ...opts);
 }
 
 export const askConfirm = (title, text, ok, danger = true) =>

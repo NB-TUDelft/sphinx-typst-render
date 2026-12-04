@@ -346,6 +346,7 @@ export function markAdded(page, kind, exercise, pageId, layout) {
     const compact = {
       v: layout.v,
       exercise,
+      ...(layout.subtitle ? { subtitle: layout.subtitle } : {}),
       blocks: layout.blocks,
       fields: layout.fields || {},
       ...(layout.slots && Object.keys(layout.slots).length ? { slots: layout.slots } : {}),

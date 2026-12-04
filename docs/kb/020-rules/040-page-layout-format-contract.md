@@ -13,9 +13,11 @@ always_read: true
 - `LogbookPageLayout` (stored on added PDF pages and mirrored into
   `LogbookFields.pages`) is a versioned format carrying `"v": <int>` (currently
   `v: 3` in `editor/src/page_format.js`).
-- Writers only emit the latest version (`v: 3`), which stores `blocks` (any
-  ordered mix of `text`, `image`, and `table` blocks with monotonic block `id`s
-  and table `rowIds`/`colIds`) plus explicit `fields` (`logicalKey -> PDF field
+- Writers only emit the latest version (`v: 3`), which stores `exercise`
+  (chosen section title or custom title), optional `subtitle` (omitted when
+  default `"Added page"`), `blocks` (any ordered mix of `text`, `image`, and
+  `table` blocks with optional per-block `label`, monotonic block `id`s, and
+  table `rowIds`/`colIds`), plus explicit `fields` (`logicalKey -> PDF field
   name`) and `slots` (`img:<blockId>:r<row>:c<col> -> slot name`) maps so
   answers and placed images stay bound across block reorders and edits without
   parsing AcroForm field names.

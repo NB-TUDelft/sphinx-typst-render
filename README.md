@@ -145,9 +145,11 @@ The `editor` entry opens the PDF in a page built on [pdf.js](https://mozilla.git
 that ships inside this package. It is copied to `_static/typst-editor/` (about
 7.5 MB, including bundled Noto Sans Regular/Bold fallback fonts loaded only when
 typed or label text needs them) only when some page offers it. Students type
-into the form fields, draw, insert pictures, add pages at the end mixing text,
-image and table blocks freely, or edit added pages in place (with a 30 s Undo
-bar), print, and export a PDF to hand in. Their work saves itself in
+into the form fields, draw, insert pictures, add custom pages at the end
+(starting blank and building from any mix of text, image and table blocks, with
+a section or custom title, optional subtitle, and optional block labels), or
+edit added pages in place (with a 30 s Undo bar), print, and export a PDF to
+hand in. Their work saves itself in
 the browser as they go, and comes back by itself when they open the editor again.
 The menu also downloads an editable copy, for moving to another computer, and
 leads back to the page that opened the editor.

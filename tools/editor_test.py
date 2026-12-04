@@ -52,9 +52,13 @@ PDF_ACROFORM, PDF_ANNOTS, PDF_LAYOUT = "/AcroForm", "/Annots", "/LogbookPageLayo
 CONFIRM_OK, ADD_PAGE_OK, ADD_CONFIRM = "#lbConfirmOk", "#lbAddOk", "#lbAddConfirm"
 SEL_ADD_PAGE, SEL_EDIT_PAGE = "#lbAddPage", "#lbEditPage"
 SEL_UNDO, SEL_UNDO_BTN, SEL_UNDO_CLOSE = "#lbEditUndo", "#lbEditUndoBtn", "#lbEditUndoClose"
-SEL_PRESET_IMAGE, SEL_PRESET_TABLE = "#lbPresetImage", "#lbPresetTable"
+SEL_ADD_TEXT, SEL_ADD_IMAGE, SEL_ADD_TABLE = "#lbAddBlockText", "#lbAddBlockImage", "#lbAddBlockTable"
+SEL_TITLE_SELECT, SEL_TITLE_CUSTOM, SEL_SUBTITLE = "#lbAddExercise", "#lbAddTitleCustom", "#lbAddSubtitle"
+SEL_BLOCK_LABEL, SEL_TEXT_SM = "#lbBlockLabel", "#lbTextSize_sm"
+SEL_CARD0_REMOVE = '.lb-block-card[data-block-index="0"] [data-act="remove"]'
+CUSTOM_TITLE_OPT = "__lb_custom__"
 SEL_GRID_2X1, SEL_GRID_2X2 = "#lbGrid_2x1", "#lbGrid_2x2"
-SEL_ROWS_DEC, SEL_ROWS_INC, SEL_ADD_TEXT = "#lbTableRowsDec", "#lbTableRowsInc", "#lbAddBlockText"
+SEL_ROWS_DEC, SEL_ROWS_INC = "#lbTableRowsDec", "#lbTableRowsInc"
 SEL_TOOL_SELECT, SEL_PAGE_NUM = "#lbToolSelect", "#lbPageNumber"
 SEL_MORE, SEL_MENU_SAVE, SEL_WELCOME = "#lbMore", "#lbMenuSave", "#lbWelcomeStart"
 SEL_RESTORE, SEL_TOAST = ".lb-restore", ".lb-toast"
@@ -464,9 +468,9 @@ def run_suite():
                 edit_hidden_on_template = pg.evaluate("document.getElementById('lbEditPage')?.hidden === true")
                 record("17a_edit_button_hidden_on_template", edit_hidden_on_template, "Edit page hidden on template")
                 pg.click(SEL_ADD_PAGE)
-                pg.wait_for_selector(ADD_PAGE_OK, state="visible")
-                pg.click(SEL_PRESET_IMAGE)
-                pg.click(ADD_PAGE_OK)  # 1 x 1 Image grid with notes for Exercise 1
+                pg.wait_for_selector(SEL_ADD_IMAGE, state="visible")
+                pg.click(SEL_ADD_IMAGE)
+                pg.click(ADD_PAGE_OK)  # 1 x 1 Image block only (no premade Notes)
                 pg.wait_for_function(
                     """(n) => !document.body.classList.contains('lb-busy')
                     && window.typstRenderEditor.state().pageInfo.length === n + 1""",
@@ -485,10 +489,11 @@ def run_suite():
                     "17_image_page_added_empty_and_selected",
                     image_page["added"]
                     and image_page["kind"] == "image"
+                    and len(image_page["layout"]["blocks"]) == 1
                     and len(image_page_slots) == 1
                     and not has_auto_image
                     and active_page == str(pages_before_image_page + 1),
-                    f"page={active_page}, slots={len(image_page_slots)}, auto-filled={has_auto_image}",
+                    f"page={active_page}, blocks={len(image_page['layout']['blocks'])}, slots={len(image_page_slots)}, auto-filled={has_auto_image}",
                 )
                 pg.wait_for_selector(f"#lbSlotInsert_{image_page_slots[0]}", state="visible")
                 pg.evaluate(SLOT_INSERT_JS, image_page_slots[0])
@@ -661,7 +666,10 @@ def check_editing_flows(pg, cov, record):
 
     pages = pg.evaluate(PAGE_COUNT_JS)
     pg.click(SEL_ADD_PAGE)
-    pg.eval_on_selector(".lb-modal select", "s => { s.selectedOptions[0].value = 'Exercise 1 › 1.1 Probe – α ₀ ệ'; }")
+    pg.eval_on_selector(SEL_TITLE_SELECT, "s => { s.selectedOptions[0].value = 'Exercise 1 › 1.1 Probe – α ₀ ệ'; }")
+    pg.fill(SEL_SUBTITLE, "Part B · α ₀ ệ")
+    pg.click(SEL_ADD_TEXT)
+    pg.fill(SEL_BLOCK_LABEL, "Observations")
     pg.click(ADD_PAGE_OK)
     pg.wait_for_function(IDLE_PAGES_JS, arg=pages + 1, timeout=30000)
     added = page_info_at(pg)
@@ -672,11 +680,14 @@ def check_editing_flows(pg, cov, record):
         f"kind={added['kind']}, page {shown}",
     )
     text_layer = f'.page[data-page-number="{pages + 1}"] .textLayer'
-    pg.wait_for_function("(sel) => document.querySelector(sel)?.textContent.includes('Text for')", arg=text_layer)
+    pg.wait_for_function("(sel) => document.querySelector(sel)?.textContent.includes('1.1 Probe')", arg=text_layer)
     heading = pg.eval_on_selector(text_layer, "t => t.textContent")
     record(
         "22a_heading_keeps_font_characters",
-        "Text for: Exercise 1 › 1.1 Probe – α ₀ ệ" in heading,
+        "Exercise 1 › 1.1 Probe – α ₀ ệ" in heading
+        and "Text for:" not in heading
+        and "Part B · α ₀ ệ" in heading
+        and "Observations" in heading,
         repr(heading),
     )
     record(
@@ -772,11 +783,19 @@ def _check_mixed_and_table_edits(pg, cov, record, png_path, tbl_page, tbl_fields
     """Mixed Table+Image+Text edit/reorder/Undo, overwrite warning, delete table block, Ink preservation, reopen."""
     fill_name, small_cell, notes_name, t2_keep_msg = tbl_fields
     mixed_notes_msg = "Keep mixed photo notes"
+    mixed_title = "Mixed Bench Log"
+    mixed_sub_before = "Run 3 · Ambient"
+    mixed_sub_after = "Run 3 · Updated"
 
     pages_now = pg.evaluate(PAGE_COUNT_JS)
     pg.click(SEL_ADD_PAGE)
-    pg.click(SEL_PRESET_IMAGE)
-    pg.click("#lbAddBlockTable")
+    pg.select_option(SEL_TITLE_SELECT, CUSTOM_TITLE_OPT)
+    pg.fill(SEL_TITLE_CUSTOM, mixed_title)
+    pg.fill(SEL_SUBTITLE, mixed_sub_before)
+    pg.click(SEL_ADD_IMAGE)
+    pg.click(SEL_ADD_TEXT)
+    pg.click(SEL_TEXT_SM)
+    pg.click(SEL_ADD_TABLE)
     pg.click(ADD_PAGE_OK)
     pg.click(ADD_CONFIRM)
     pg.wait_for_function(IDLE_PAGES_JS, arg=pages_now + 1, timeout=30000)
@@ -805,6 +824,12 @@ def _check_mixed_and_table_edits(pg, cov, record, png_path, tbl_page, tbl_fields
 
     pg.click(SEL_EDIT_PAGE)
     pg.wait_for_selector(SEL_GRID_2X1, state="visible")
+    edit_meta_ok = (
+        pg.input_value(SEL_TITLE_SELECT) == CUSTOM_TITLE_OPT
+        and pg.input_value(SEL_TITLE_CUSTOM) == mixed_title
+        and pg.input_value(SEL_SUBTITLE) == mixed_sub_before
+    )
+    pg.fill(SEL_SUBTITLE, mixed_sub_after)
     pg.click(SEL_GRID_2X1)
     pg.click(SEL_CARD2_UP)
     pg.click(ADD_PAGE_OK)
@@ -819,6 +844,7 @@ def _check_mixed_and_table_edits(pg, cov, record, png_path, tbl_page, tbl_fields
     notes_kept = wait_field_value(pg, edited_mixed["layout"]["fields"][KEY_TEXT1]) == mixed_notes_msg
     cell_kept = wait_field_value(pg, edited_mixed["layout"]["fields"]["tbl:2:r0:c0"]) == "Mixed table cell"
     order_changed = [b["type"] for b in edited_mixed["layout"]["blocks"]] == ["image", "table", "text"]
+    meta_updated = edited_mixed["exercise"] == mixed_title and edited_mixed["layout"].get("subtitle") == mixed_sub_after
     pg.click(SEL_UNDO_BTN)
     pg.wait_for_function(
         "n => !document.body.classList.contains('lb-busy') && window.typstRenderEditor.state().slots.filter(s => s.pageId === window.typstRenderEditor.state().pageInfo[n - 1].id).length === 1",
@@ -827,16 +853,20 @@ def _check_mixed_and_table_edits(pg, cov, record, png_path, tbl_page, tbl_fields
     )
     img_undone = has_slot_image(pg, slot1)
     notes_undone = wait_field_value(pg, m_notes) == mixed_notes_msg
+    sub_undone = page_layout_at(pg, mixed_page_num - 1).get("subtitle") == mixed_sub_before
     record(
         "47a_edit_mixed_image_reorder_and_undo",
         mixed_info["kind"] == "mixed"
+        and edit_meta_ok
+        and meta_updated
         and img_kept
         and notes_kept
         and cell_kept
         and order_changed
         and img_undone
-        and notes_undone,
-        f"kind={mixed_info['kind']}, img={img_kept}, notes={notes_kept}, cell={cell_kept}, reordered={order_changed}, undone={img_undone and notes_undone}",
+        and notes_undone
+        and sub_undone,
+        f"kind={mixed_info['kind']}, meta={edit_meta_ok and meta_updated}, img={img_kept}, notes={notes_kept}, cell={cell_kept}, reordered={order_changed}, undone={img_undone and notes_undone and sub_undone}",
     )
 
     go_to_page(pg, tbl_page)
@@ -860,8 +890,8 @@ def _check_mixed_and_table_edits(pg, cov, record, png_path, tbl_page, tbl_fields
     )
 
     pg.click(SEL_EDIT_PAGE)
-    pg.wait_for_selector('.lb-block-card[data-block-index="0"] [data-act="remove"]', state="visible")
-    pg.click('.lb-block-card[data-block-index="0"] [data-act="remove"]')
+    pg.wait_for_selector(SEL_CARD0_REMOVE, state="visible")
+    pg.click(SEL_CARD0_REMOVE)
     pg.click(ADD_PAGE_OK)
     pg.click(ADD_CONFIRM)
     pg.wait_for_selector(SEL_UNDO_BTN, state="visible", timeout=30000)
@@ -934,44 +964,77 @@ def _check_mixed_and_table_edits(pg, cov, record, png_path, tbl_page, tbl_fields
     )
 
 
-def check_add_edit_table_and_fonts(pg, cov, record, out, png_path):
-    """Flexible Add/Edit page composer, live image-grid preview, block mixing/reordering,
-    centred Check step, 1-/2-row DoNotScroll, Noto export, and Edit + 30 s Undo."""
-    wide_hdr = "Measured voltage across resistor (mV)"
-    t2_keep_msg = "Keep table 2 answer"
-
+def _check_empty_composer_and_grid(pg, record):
+    """Checks 43 & 43a: blank Add page start, custom title/subtitle, remove down to 0, live image grid."""
+    ok_disabled_js = "document.getElementById('lbAddOk')?.disabled === true"
+    cards_count_js = "document.querySelectorAll('.lb-block-card').length"
     pg.click(SEL_ADD_PAGE)
-    pg.click(SEL_PRESET_TABLE)
+    starts_empty = (
+        pg.evaluate(cards_count_js) == 0
+        and pg.evaluate(ok_disabled_js)
+        and pg.evaluate(
+            "!document.querySelector('.lb-presets')"
+            " && !!document.querySelector('.lb-empty-blocks')"
+            " && !!document.querySelector('.lb-pv-empty')"
+        )
+    )
+    pg.select_option(SEL_TITLE_SELECT, CUSTOM_TITLE_OPT)
+    pg.click(SEL_ADD_TEXT)
+    custom_blocks_empty_submit = pg.locator(SEL_TITLE_CUSTOM).is_visible() and pg.evaluate(ok_disabled_js)
+    pg.fill(SEL_TITLE_CUSTOM, "Custom Lab Page")
+    pg.fill(SEL_SUBTITLE, "Bench check")
+    custom_enables_submit = not pg.evaluate(ok_disabled_js)
+    pg.click(SEL_CARD0_REMOVE)
+    back_to_empty = pg.evaluate(cards_count_js) == 0 and pg.evaluate(ok_disabled_js)
     pg.click("#lbAddCancel")
     pg.click(SEL_ADD_PAGE)
-    fresh_ok = pg.evaluate(
-        "document.getElementById('lbPresetText')?.classList.contains('lb-on')"
-        " && document.querySelectorAll('.lb-block-card').length === 1"
+    fresh_ok = pg.evaluate(cards_count_js) == 0 and pg.evaluate(
+        "document.getElementById('lbAddTitleCustom')?.hidden === true"
+        " && document.getElementById('lbAddSubtitle')?.value === ''"
     )
-    record("43_add_page_opens_fresh", fresh_ok, "always opens fresh on Text preset")
+    record(
+        "43_add_page_opens_empty_with_custom_title_and_subtitle",
+        starts_empty and custom_blocks_empty_submit and custom_enables_submit and back_to_empty and fresh_ok,
+        f"empty={starts_empty}, custom_req={custom_blocks_empty_submit and custom_enables_submit}, remove_last={back_to_empty}, fresh={fresh_ok}",
+    )
 
-    pg.click(SEL_PRESET_IMAGE)
+    pg.click(SEL_ADD_IMAGE)
+    no_premade_notes_img = pg.evaluate(cards_count_js) == 1
     slots_js = "document.querySelectorAll('#lbAddPagePreview .lb-pv-img').length"
     trying_js = "document.getElementById('lbAddPagePreview').classList.contains('lb-pv-trying')"
     pg.hover(SEL_GRID_2X1)
     live = (pg.evaluate(slots_js), pg.evaluate(trying_js))
-    pg.hover("#lbAddExercise")
+    pg.hover(SEL_TITLE_SELECT)
     left = (pg.evaluate(slots_js), pg.evaluate(trying_js))
     pg.focus(SEL_GRID_2X1)
     by_key = pg.evaluate(slots_js)
     still_1x1 = pg.evaluate("document.getElementById('lbGrid_1x1').classList.contains('lb-chosen')")
     record(
         "43a_image_grid_live_preview",
-        live == (2, True) and left == (1, False) and by_key == 2 and still_1x1,
-        f"hover={live}, left={left}, focus={by_key}, chosen_kept={still_1x1}",
+        no_premade_notes_img and live == (2, True) and left == (1, False) and by_key == 2 and still_1x1,
+        f"no_notes={no_premade_notes_img}, hover={live}, left={left}, focus={by_key}, chosen_kept={still_1x1}",
     )
+    pg.click(SEL_CARD0_REMOVE)
 
-    pg.click(SEL_PRESET_TABLE)
+
+def check_add_edit_table_and_fonts(pg, cov, record, out, png_path):
+    """Flexible Add/Edit page composer, live image-grid preview, block mixing/reordering,
+    centred Check step, 1-/2-row DoNotScroll, Noto export, and Edit + 30 s Undo."""
+    wide_hdr = "Measured voltage across resistor (mV)"
+    t2_keep_msg = "Keep table 2 answer"
+
+    _check_empty_composer_and_grid(pg, record)
+
+    pg.click(SEL_ADD_TABLE)
     for _ in range(2):
         pg.click(SEL_ROWS_DEC)
     pg.click("#lbTableNumbered")
     pg.click("#lbTableLargeRows")
-    pg.click("#lbAddBlockTable")
+    pg.click(SEL_ADD_TEXT)
+    no_premade_text_label = pg.input_value(SEL_BLOCK_LABEL) == ""
+    pg.fill(SEL_BLOCK_LABEL, "Observations")
+    pg.click(SEL_TEXT_SM)
+    pg.click(SEL_ADD_TABLE)
     no_horiz_tabs = pg.evaluate(
         "!document.querySelector('.lb-ap-tab') && document.querySelectorAll('.lb-block-card').length === 3"
     )
@@ -1010,8 +1073,14 @@ def check_add_edit_table_and_fonts(pg, cov, record, out, png_path):
     pg.fill(r0c2, "mV")
     record(
         "44a_table_blocks_numbered_and_auto_width",
-        no_horiz_tabs and stepper_focus_ok and tip_ok and preview_stopped and two_line_preview_ok and r1r2_ok,
-        f"no_tabs={no_horiz_tabs}, 1col_focus={stepper_focus_ok}, tip={tip_ok}, stopped={preview_stopped}, two_line={two_line_preview_ok}, r1r2={r1r2_ok}",
+        no_premade_text_label
+        and no_horiz_tabs
+        and stepper_focus_ok
+        and tip_ok
+        and preview_stopped
+        and two_line_preview_ok
+        and r1r2_ok,
+        f"blank_lbl={no_premade_text_label}, no_tabs={no_horiz_tabs}, 1col_focus={stepper_focus_ok}, tip={tip_ok}, stopped={preview_stopped}, two_line={two_line_preview_ok}, r1r2={r1r2_ok}",
     )
 
     pg.click('.lb-pv-table[data-block-index="2"] .lb-pv-hcell[data-c="0"] .lb-pv-input')
@@ -1251,14 +1320,17 @@ class _CompatHarness:
         pg = self.pg
         self.open_url(self.sheet_rel)
         pg.click(SEL_ADD_PAGE)
+        pg.click(SEL_ADD_TEXT)
         pg.click(ADD_PAGE_OK)
         pg.wait_for_function(IDLE_PAGES_JS, arg=2, timeout=30000)
         p2_info = page_info_at(pg, 1)
         set_field(pg, p2_info["layout"]["fields"][KEY_TEXT0], "v0 text page body")
 
         pg.click(SEL_ADD_PAGE)
-        pg.click(SEL_PRESET_IMAGE)
+        pg.click(SEL_ADD_IMAGE)
         pg.click(SEL_GRID_2X1)
+        pg.click(SEL_ADD_TEXT)
+        pg.click(SEL_TEXT_SM)
         pg.click(ADD_PAGE_OK)
         pg.wait_for_function(IDLE_PAGES_JS, arg=3, timeout=30000)
         p3_info = page_info_at(pg, 2)
@@ -1289,7 +1361,7 @@ class _CompatHarness:
         self.open_url("_compat/compat_v0.pdf")
         go_to_page(pg, 2)
         pg.click(SEL_EDIT_PAGE)
-        pg.wait_for_selector("#lbPresetText.lb-on", state="visible")
+        pg.wait_for_selector('.lb-block-card[data-block-index="0"]', state="visible")
         pg.click(ADD_PAGE_OK)
         self.close_undo()
         v0_p2 = page_layout_at(pg, 1)
@@ -1319,13 +1391,15 @@ class _CompatHarness:
         pg = self.pg
         self.open_url(self.sheet_rel)
         pg.click(SEL_ADD_PAGE)
-        pg.click(SEL_PRESET_TABLE)
+        pg.click(SEL_ADD_TABLE)
         for _ in range(2):
             pg.click(SEL_ROWS_DEC)
         row_a = "Run A"
         pg.fill(SEL_T0_H0, "Sample")
         pg.fill('.lb-pv-table[data-block-index="0"] .lb-pv-hcell[data-c="2"] .lb-pv-input', "Unit")
         pg.fill(SEL_T0_R0C0, row_a)
+        pg.click(SEL_ADD_TEXT)
+        pg.click(SEL_TEXT_SM)
         pg.click(ADD_PAGE_OK)
         pg.click(ADD_CONFIRM)
         pg.wait_for_function(IDLE_PAGES_JS, arg=2, timeout=30000)
@@ -1338,11 +1412,13 @@ class _CompatHarness:
         set_field(pg, tf[KEY_TEXT1], "v114 table notes")
 
         pg.click(SEL_ADD_PAGE)
-        pg.click(SEL_PRESET_TABLE)
+        pg.click(SEL_ADD_TABLE)
         for _ in range(2):
             pg.click(SEL_ROWS_DEC)
         pg.click("#lbTableNumbered")
-        pg.click("#lbAddBlockImage")
+        pg.click(SEL_ADD_TEXT)
+        pg.click(SEL_TEXT_SM)
+        pg.click(SEL_ADD_IMAGE)
         pg.click(ADD_PAGE_OK)
         pg.click(ADD_CONFIRM)
         pg.wait_for_function(IDLE_PAGES_JS, arg=3, timeout=30000)
@@ -1462,13 +1538,15 @@ class _CompatHarness:
         pg = self.pg
         self.open_url(self.sheet_rel)
         pg.click(SEL_ADD_PAGE)
-        pg.click(SEL_PRESET_TABLE)
+        pg.click(SEL_ADD_TABLE)
         for _ in range(2):
             pg.click(SEL_ROWS_DEC)
         pg.fill(SEL_T0_H0, "Time")
         pg.fill('.lb-pv-table[data-block-index="0"] .lb-pv-hcell[data-c="2"] .lb-pv-input', "State")
         pg.fill(SEL_T0_R0C0, "t0")
         pg.fill('.lb-pv-table[data-block-index="0"] .lb-pv-bcell[data-r="0"][data-c="2"] .lb-pv-input', "mV")
+        pg.click(SEL_ADD_TEXT)
+        pg.click(SEL_TEXT_SM)
         pg.click(ADD_PAGE_OK)
         pg.click(ADD_CONFIRM)
         pg.wait_for_function(IDLE_PAGES_JS, arg=2, timeout=30000)
@@ -1478,8 +1556,10 @@ class _CompatHarness:
         set_field(pg, v2_t_src["layout"]["fields"][KEY_TEXT1], "v2 table notes")
 
         pg.click(SEL_ADD_PAGE)
-        pg.click(SEL_PRESET_IMAGE)
+        pg.click(SEL_ADD_IMAGE)
         pg.click(SEL_GRID_2X1)
+        pg.click(SEL_ADD_TEXT)
+        pg.click(SEL_TEXT_SM)
         pg.click(ADD_PAGE_OK)
         pg.wait_for_function(IDLE_PAGES_JS, arg=3, timeout=30000)
         v2_i_src = page_info_at(pg, 2)
@@ -1487,6 +1567,7 @@ class _CompatHarness:
         set_field(pg, v2_i_src["layout"]["fields"][KEY_TEXT1], "v2 image notes")
 
         pg.click(SEL_ADD_PAGE)
+        pg.click(SEL_ADD_TEXT)
         pg.click(SEL_ADD_TEXT)
         pg.click(ADD_PAGE_OK)
         pg.wait_for_function(IDLE_PAGES_JS, arg=4, timeout=30000)
@@ -1569,7 +1650,7 @@ class _CompatHarness:
         pg.click(SEL_EDIT_PAGE)
         pg.wait_for_selector(SEL_ROWS_INC, state="visible")
         pg.click(SEL_ROWS_INC)
-        pg.fill("#lbBlockLabel", "Samples")
+        pg.fill(SEL_BLOCK_LABEL, "Samples")
         pg.click(ADD_PAGE_OK)
         pg.click(ADD_CONFIRM)
         self.close_undo()
@@ -1849,6 +1930,7 @@ def _check_reload_guards(pg, cov, record, deploy):
 
     undo_before = pg.evaluate(PAGE_COUNT_JS)
     pg.click(SEL_ADD_PAGE)
+    pg.click(SEL_ADD_TEXT)
     pg.click(ADD_PAGE_OK)
     pg.wait_for_function(IDLE_PAGES_JS, arg=undo_before + 1, timeout=30000)
     pg.click(SEL_EDIT_PAGE)
@@ -1891,6 +1973,7 @@ def check_reloads(pg, cov, record, version_file):
 
     pages = pg.evaluate(PAGE_COUNT_JS)
     pg.click(SEL_ADD_PAGE)
+    pg.click(SEL_ADD_TEXT)
     pg.click(ADD_PAGE_OK)
     pg.wait_for_function(IDLE_PAGES_JS, arg=pages + 1, timeout=30000)
     pg.evaluate("window.typstRenderEditor.autosaveNow().then(() => true)")
