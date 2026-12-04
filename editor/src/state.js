@@ -12,7 +12,6 @@ export const KEY = {
   kind: 'LogbookPageKind',
   exercise: 'LogbookExercise',
   pageId: 'LogbookPageId',
-  layout: 'LogbookPageLayout',
 };
 
 export const app = () => viewer;
