@@ -2,7 +2,7 @@
 // Reading the open document (fields, image boxes, sections) and changing it:
 // every structural change saves the viewer's state, edits it with pdf-lib
 // and opens the result again on the same page.
-import { degrees, drawImage as opDrawImage, PDFArray, PDFBool, PDFDict, PDFDocument, PDFHexString, PDFName, PDFString, popGraphicsState, pushGraphicsState } from 'pdf-lib';
+import { degrees, drawImage as opDrawImage, PDFArray, PDFBool, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRef, PDFString, popGraphicsState, pushGraphicsState } from 'pdf-lib';
 import { autosaveNow } from './autosave.js';
 import { config } from './config.js';
 import { contain } from './images.js';
@@ -88,16 +88,6 @@ export async function analyse() {
     const v = info.lookup(PDFName.of(k));
     return v?.decodeText ? v.decodeText() : null;
   };
-  state.pageInfo = pl.getPages().map((p) => {
-    const added = p.node.lookup(PDFName.of(KEY.added)) === PDFBool.True;
-    const kind = p.node.lookup(PDFName.of(KEY.kind));
-    const ex = p.node.lookup(PDFName.of(KEY.exercise));
-    const pid = p.node.lookup(PDFName.of(KEY.pageId));
-    const text = (v) => (v?.decodeText ? v.decodeText() : null);
-    return { added, kind: text(kind), exercise: text(ex), id: text(pid) };
-  });
-  state.id = infoStr(KEY.id) || (a.filename || 'document.pdf').replace(/\.pdf$/i, '').replace(/[_ ]edited$/i, '');
-  state.saveKey = saveKeyOf(state.id);
   const parse = (s, fallback) => {
     try {
       return s ? JSON.parse(s) : fallback;
@@ -105,6 +95,17 @@ export async function analyse() {
       return fallback;
     }
   };
+  state.pageInfo = pl.getPages().map((p) => {
+    const added = p.node.lookup(PDFName.of(KEY.added)) === PDFBool.True;
+    const kind = p.node.lookup(PDFName.of(KEY.kind));
+    const ex = p.node.lookup(PDFName.of(KEY.exercise));
+    const pid = p.node.lookup(PDFName.of(KEY.pageId));
+    const lay = p.node.lookup(PDFName.of(KEY.layout));
+    const text = (v) => (v?.decodeText ? v.decodeText() : null);
+    return { added, kind: text(kind), exercise: text(ex), id: text(pid), layout: parse(text(lay), null) };
+  });
+  state.id = infoStr(KEY.id) || (a.filename || 'document.pdf').replace(/\.pdf$/i, '').replace(/[_ ]edited$/i, '');
+  state.saveKey = saveKeyOf(state.id);
   state.images = parse(infoStr(KEY.images), {});
   state.exercises = await readOutline(doc);
 
@@ -206,16 +207,43 @@ export function whenIdle(maxMs = 0) {
   });
 }
 
+// Safely removes an AcroForm field even when /AP/N is missing or not a PDFRef.
+export function dropPageField(pl, f) {
+  const form = pl.getForm();
+  const ctx = pl.context;
+  const pages = pl.getPages();
+  for (const w of f.acroField.getWidgets()) {
+    const wRef = ctx.getObjectRef(w.dict);
+    const pRef = w.P?.();
+    const page = pages.find((p) => p.ref === pRef) || (wRef && pl.findPageForAnnotationRef(wRef));
+    if (page && wRef) page.node.removeAnnot(wRef);
+  }
+  for (const p of pages) p.node.removeAnnot(f.ref);
+  try {
+    form.acroForm.removeField(f.acroField);
+  } catch {
+    /* already absent from AcroForm Fields */
+  }
+  const kids = f.acroField.normalizedEntries().Kids;
+  for (let i = 0; i < kids.size(); i++) {
+    const child = kids.get(i);
+    if (child instanceof PDFRef) ctx.delete(child);
+  }
+  ctx.delete(f.ref);
+}
+
 // Save the live viewer state, let `fn` change it with pdf-lib, reopen.
 export async function transform(fn, targetPage) {
-  const a = app();
   finishEditing();
+  state.onTransformStart?.();
   // Only wait when busy: an idle editor claims `busy` at once, before any other caller can.
   if (state.busy) await whenIdle();
   state.busy = true;
   document.body.classList.add('lb-busy');
+  const savedSlots = structuredClone(state.slots);
+  const savedImages = structuredClone(state.images);
   try {
-    const pl = await PDFDocument.load(await documentBytes(a.pdfDocument), { updateMetadata: false });
+    const pl = await PDFDocument.load(await documentBytes(app().pdfDocument), { updateMetadata: false });
     const result = await fn(pl);
     pl.setKeywords([config.keywords]);
     pl.getInfoDict().set(PDFName.of(KEY.id), PDFHexString.fromText(state.id));
@@ -224,12 +252,14 @@ export async function transform(fn, targetPage) {
     // pdf.js already wrote the field appearances (with fonts that cover Ω, µ, ...);
     // pdf-lib regenerating them with WinAnsi Helvetica would fail on those characters.
     const bytes = await pl.save({ updateFieldAppearances: false });
-    state.opCount++;
     await reopen(bytes); // busy stays set until the new document is up
+    state.opCount++;
     if (targetPage) app().pdfViewer.currentPageNumber = targetPage;
     await autosaveNow(true);
     return result;
   } catch (err) {
+    state.slots = savedSlots;
+    state.images = savedImages;
     console.error('[typst-editor]', err);
     toast(`Something went wrong: ${err.message}`);
     return null;
@@ -263,33 +293,33 @@ export async function placeInSlot(slot, rec) {
     const page = pl.getPage(pageIndex);
     removeAnnotsByNM(page, slotNM(slot.name));
     try {
-      const f = pl.getForm().getField('img_' + slot.name);
-      pl.getForm().removeField(f);
+      const f = pl.getForm().getField(`img_${slot.name}`);
+      dropPageField(pl, f);
     } catch (_) {
       /* no such field: nothing to remove */
     }
     if (!rec) {
-      delete state.images['slot:' + slot.name];
+      delete state.images[`slot:${slot.name}`];
       return;
     }
     await stampImage(pl, page, slot, rec, pageIndex);
   }, pageIndex + 1);
 }
 
-// Put an image into a box as a Stamp annotation, centred and scaled to fit.
+// Put an image (newly uploaded JPEG bytes or an existing XObject ref) into a box as a Stamp annotation.
 export async function stampImage(pl, page, slot, rec, pageIndex) {
   const [x1, y1, x2, y2] = slot.rect;
   const inset = 2;
   const fit = contain(rec.w, rec.h, x2 - x1 - 2 * inset, y2 - y1 - 2 * inset);
   const x = x1 + (x2 - x1 - fit.w) / 2,
     y = y1 + (y2 - y1 - fit.h) / 2;
-  const img = await pl.embedJpg(rec.bytes);
+  const imRef = rec.imRef || (await pl.embedJpg(rec.bytes)).ref;
   const ctx = pl.context;
   const ops = [pushGraphicsState(), ...opDrawImage('Im0', { x: 0, y: 0, width: fit.w, height: fit.h, rotate: degrees(0), xSkew: degrees(0), ySkew: degrees(0) }), popGraphicsState()];
   const ap = ctx.register(
     ctx.formXObject(ops, {
       BBox: [0, 0, fit.w, fit.h],
-      Resources: { XObject: { Im0: img.ref } },
+      Resources: { XObject: { Im0: imRef } },
     }),
   );
   const annot = ctx.register(
@@ -299,17 +329,28 @@ export async function stampImage(pl, page, slot, rec, pageIndex) {
       Rect: [x, y, x + fit.w, y + fit.h],
       F: 4 | 128,
       NM: PDFString.of(slotNM(slot.name)),
-      Contents: PDFHexString.fromText('Image for: ' + slot.exercise),
+      Contents: PDFHexString.fromText(`Image for: ${slot.exercise}`),
       AP: { N: ap },
     }),
   );
   page.node.addAnnot(annot);
-  state.images['slot:' + slot.name] = { ...rec.meta, kind: 'slot', slot: slot.name, exercise: slot.exercise, page: pageIndex + 1 };
+  state.images[`slot:${slot.name}`] = { ...rec.meta, kind: 'slot', slot: slot.name, exercise: slot.exercise, page: pageIndex + 1 };
 }
 
-export function markAdded(page, kind, exercise, pageId) {
+export function markAdded(page, kind, exercise, pageId, layout) {
   page.node.set(PDFName.of(KEY.added), PDFBool.True);
   if (pageId) page.node.set(PDFName.of(KEY.pageId), PDFHexString.fromText(pageId));
   page.node.set(PDFName.of(KEY.kind), PDFHexString.fromText(kind));
   if (exercise) page.node.set(PDFName.of(KEY.exercise), PDFHexString.fromText(exercise));
+  if (layout) {
+    const compact = {
+      v: 2,
+      kind,
+      exercise,
+      [kind]: layout[kind],
+      fields: layout.fields || {},
+      ...(layout.slots ? { slots: layout.slots } : {}),
+    };
+    page.node.set(PDFName.of(KEY.layout), PDFHexString.fromText(JSON.stringify(compact)));
+  }
 }

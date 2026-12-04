@@ -10,9 +10,7 @@
 }
 :root {
 	--lb-side-w: 176px; /* the page sidebar */
-	--lb-font:
-		"Inter", "Segoe UI", system-ui, -apple-system, Roboto, Helvetica, Arial,
-		sans-serif;
+	--lb-font: "Inter", "Segoe UI", system-ui, -apple-system, Roboto, Helvetica, Arial, sans-serif;
 	--lb-ink: oklch(20.91% 0.0104 268.2);
 	--lb-muted: oklch(50.85% 0.0209 261.3);
 	--lb-line: oklch(92.41% 0.0075 260.7);
@@ -86,8 +84,7 @@ body.lb-custom .pdfViewer .page {
 }
 #loadingBar.indeterminate .progress {
 	transform: none;
-	background: linear-gradient(90deg, transparent, var(--lb-accent), transparent)
-		no-repeat;
+	background: linear-gradient(90deg, transparent, var(--lb-accent), transparent) no-repeat;
 	background-size: 40% 100%;
 	animation: lb-loading 1.2s linear infinite;
 }
@@ -217,7 +214,8 @@ body.lb-custom .pdfViewer .page {
 	outline: 2px solid var(--lb-accent);
 	outline-offset: 1px;
 }
-.lb-tb:disabled {
+.lb-tb:disabled,
+.lb-tb[aria-disabled="true"] {
 	opacity: 0.4;
 	cursor: default;
 }
@@ -515,9 +513,7 @@ body.lb-busy #lbSaveBadge::after {
    z-index, one per field, so on a busy page a late box's field would rise
    above the overlay (z-index 30) and take clicks and keys instead of "Insert
    image". Hidden, it can be neither clicked nor reached with Tab. */
-body.lb-custom
-	.annotationLayer
-	section:has(:is(input, textarea)[name^="img_"]) {
+body.lb-custom .annotationLayer section:has(:is(input, textarea)[name^="img_"]) {
 	visibility: hidden;
 	pointer-events: none;
 }
@@ -525,26 +521,17 @@ body.lb-custom
 /* Form fields: quiet tint instead of pdf.js's bright blue, an accent ring while typing.
    The tint must stay see-through: pdf.js paints drawings and dropped images on the
    page canvas, which sits under the fields, so an opaque fill would hide them. */
-body.lb-custom
-	.annotationLayer
-	:is(.textWidgetAnnotation, .choiceWidgetAnnotation)
-	:is(input, textarea, select) {
+body.lb-custom .annotationLayer :is(.textWidgetAnnotation, .choiceWidgetAnnotation) :is(input, textarea, select) {
 	background-color: rgba(0, 140, 190, 0.055) !important;
 	background-image: none !important;
 	border: 1px solid #d5e7ef !important;
 	border-radius: 2px;
 	color: var(--lb-ink);
 }
-body.lb-custom
-	.annotationLayer
-	:is(.textWidgetAnnotation, .choiceWidgetAnnotation)
-	:is(input, textarea, select):hover {
+body.lb-custom .annotationLayer :is(.textWidgetAnnotation, .choiceWidgetAnnotation) :is(input, textarea, select):hover {
 	border-color: rgba(0, 166, 214, 0.45) !important;
 }
-body.lb-custom
-	.annotationLayer
-	:is(.textWidgetAnnotation, .choiceWidgetAnnotation)
-	:is(input, textarea, select):focus {
+body.lb-custom .annotationLayer :is(.textWidgetAnnotation, .choiceWidgetAnnotation) :is(input, textarea, select):focus {
 	background-color: transparent !important;
 	border-color: var(--lb-accent) !important;
 	outline: 0;
@@ -603,7 +590,8 @@ body.lb-custom
 	background: oklch(48.38% 0.1683 31.68);
 }
 
-.lb-restore {
+.lb-restore,
+.lb-undo {
 	position: fixed;
 	z-index: 9050;
 	top: calc(var(--lb-bar-h, 56px) + 16px);
@@ -701,52 +689,6 @@ body.lb-custom
 .lb-modal-text {
 	margin: 0 0 14px;
 	color: var(--lb-muted);
-}
-.lb-field {
-	display: flex;
-	flex-direction: column;
-	gap: 6px;
-	font-weight: 600;
-	font-size: 13px;
-}
-.lb-field + .lb-field {
-	margin-top: 14px;
-}
-/* Image page layout picker: hover to preview, click to choose (like Word's table grid). */
-.lb-grid-wrap {
-	display: flex;
-	align-items: flex-end;
-	gap: 14px;
-}
-.lb-grid {
-	display: grid;
-	grid-template-columns: repeat(3, 26px);
-	grid-auto-rows: 20px;
-	gap: 3px;
-}
-.lb-grid-cell {
-	all: unset;
-	box-sizing: border-box;
-	cursor: pointer;
-	border: 1px solid var(--lb-line);
-	border-radius: 3px;
-	background: oklch(100% 0 none);
-}
-.lb-grid-cell.lb-on {
-	background: oklch(94.07% 0.0265 220.6);
-	border-color: var(--lb-accent);
-}
-.lb-grid-cell.lb-chosen {
-	box-shadow: inset 0 0 0 2px var(--lb-accent);
-}
-.lb-grid-cell:focus-visible {
-	outline: 2px solid var(--lb-accent);
-	outline-offset: 1px;
-}
-.lb-grid-label {
-	font-weight: 500;
-	color: var(--lb-muted);
-	font-variant-numeric: tabular-nums;
 }
 .lb-select {
 	appearance: none;
@@ -877,11 +819,8 @@ body.lb-custom
 	pointer-events: none;
 	border-radius: 7px;
 	max-width: clamp(240px, calc(255px * var(--total-scale-factor)), 520px);
-	padding: clamp(3px, calc(3px * var(--total-scale-factor)), 6px)
-		clamp(6px, calc(6px * var(--total-scale-factor)), 12px);
-	font:
-		500 clamp(11px, calc(9px * var(--total-scale-factor)), 20px) / 1.35
-		var(--lb-font);
+	padding: clamp(3px, calc(3px * var(--total-scale-factor)), 6px) clamp(6px, calc(6px * var(--total-scale-factor)), 12px);
+	font: 500 clamp(11px, calc(9px * var(--total-scale-factor)), 20px) / 1.35 var(--lb-font);
 	color: oklch(100% 0 none);
 	background: var(--lb-ink);
 	box-shadow: 0 4px 14px oklch(20.99% 0.0341 263.4 / 0.25);
@@ -988,6 +927,462 @@ body.lb-side-open #lbSide {
 	font-weight: 650;
 }
 
+/* ----------------------------------------------------------- add/edit page */
+.lb-modal.lb-ap-modal {
+	width: min(980px, calc(100vw - 32px));
+	height: min(760px, calc(100dvh - 32px));
+	padding: 0;
+	display: flex;
+	overflow: hidden;
+}
+.lb-ap-left {
+	width: 400px;
+	flex: none;
+	display: flex;
+	flex-direction: column;
+	padding: 20px;
+	border-right: 1px solid var(--lb-line);
+	overflow-y: auto;
+}
+.lb-ap-left h2 {
+	margin: 0 0 12px;
+	font-size: 18px;
+}
+.lb-ap-fld {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	margin-bottom: 12px;
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--lb-muted);
+}
+.lb-ap-hfld {
+	margin: 4px 0 8px;
+}
+.lb-ap-hfld input {
+	font: 500 14px var(--lb-font);
+	color: var(--lb-ink);
+	padding: 8px 12px;
+	border-radius: 9px;
+	border: 0;
+	box-shadow: inset 0 0 0 1px oklch(86.84% 0.0123 259.8);
+	background: oklch(100% 0 none);
+}
+.lb-ap-hfld input:focus-visible {
+	outline: 2px solid var(--lb-navy);
+	outline-offset: 1px;
+}
+.lb-ap-hfld input:disabled {
+	opacity: 0.5;
+}
+.lb-ap-tabs {
+	display: grid;
+	grid-template-columns: repeat(3, 1fr);
+	gap: 4px;
+	background: var(--lb-chip);
+	padding: 4px;
+	border-radius: 10px;
+	margin-bottom: 12px;
+}
+.lb-ap-tabs button {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	border: 0;
+	background: none;
+	padding: 8px 0;
+	border-radius: 7px;
+	font: 600 13px / 1 var(--lb-font);
+	color: var(--lb-muted);
+	cursor: pointer;
+}
+.lb-ap-tabs button.lb-on {
+	background: oklch(100% 0 none);
+	color: var(--lb-navy);
+	box-shadow: 0 1px 3px oklch(0% 0 none / 0.14);
+}
+.lb-ap-tabs svg {
+	width: 17px;
+	height: 17px;
+	flex: none;
+}
+.lb-ap-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 7px 0;
+	font-size: 13px;
+	font-weight: 600;
+}
+.lb-ap-st {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+}
+.lb-ap-st button {
+	width: 30px;
+	height: 30px;
+	border: 1px solid var(--lb-line);
+	background: oklch(100% 0 none);
+	border-radius: 8px;
+	font-size: 17px;
+	line-height: 1;
+	cursor: pointer;
+}
+.lb-ap-st button:disabled {
+	opacity: 0.35;
+	cursor: default;
+}
+.lb-ap-st span {
+	width: 32px;
+	text-align: center;
+	font-variant-numeric: tabular-nums;
+}
+.lb-ap-ck {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 8px 0;
+	cursor: pointer;
+	font-size: 13px;
+	font-weight: 600;
+}
+.lb-ap-ck-txt {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+.lb-ap-ck-txt small {
+	font-weight: 400;
+	font-size: 12px;
+	color: var(--lb-muted);
+}
+.lb-ap-ck input[type="checkbox"] {
+	width: 18px;
+	height: 18px;
+	accent-color: var(--lb-navy);
+}
+.lb-ap-muted {
+	font-size: 12px;
+	color: var(--lb-muted);
+	margin: 6px 0 0;
+	line-height: 1.45;
+}
+.lb-ap-sub {
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--lb-muted);
+	margin: 4px 0 8px;
+}
+.lb-ap-gw {
+	display: flex;
+	gap: 14px;
+	align-items: flex-start;
+	margin-bottom: 6px;
+}
+.lb-ap-grid {
+	display: inline-grid;
+	grid-template-columns: repeat(3, 32px);
+	gap: 4px;
+}
+.lb-ap-gcell {
+	all: unset;
+	box-sizing: border-box;
+	height: 24px;
+	border: 1px solid #c9cdd5;
+	border-radius: 4px;
+	background: oklch(100% 0 none);
+	cursor: pointer;
+}
+.lb-ap-gcell:disabled {
+	opacity: 0.35;
+	cursor: default;
+}
+.lb-ap-gcell.lb-on {
+	background: #cfe9f1;
+	border-color: #6cc4d8;
+}
+.lb-ap-gcell.lb-chosen {
+	box-shadow: 0 0 0 2px var(--lb-navy);
+}
+.lb-ap-gl {
+	font-size: 13px;
+	font-weight: 600;
+	margin-top: 3px;
+	font-variant-numeric: tabular-nums;
+}
+.lb-ap-tt {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr)) 28px;
+	gap: 3px;
+	border-bottom: 1px solid var(--lb-line);
+	margin-bottom: 10px;
+}
+.lb-ap-tt.lb-full {
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.lb-ap-tab {
+	display: flex;
+	align-items: center;
+	border: 1px solid var(--lb-line);
+	border-bottom: 0;
+	background: var(--lb-chip);
+	border-radius: 7px 7px 0 0;
+	margin-bottom: -1px;
+	min-width: 0;
+}
+.lb-ap-tab.lb-on {
+	background: oklch(100% 0 none);
+}
+.lb-ap-tab button {
+	border: 0;
+	background: none;
+	font: inherit;
+	cursor: pointer;
+	padding: 6px 0;
+}
+.lb-ap-tnm {
+	flex: 1;
+	min-width: 0;
+	text-align: center;
+	padding-left: 6px;
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--lb-muted);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.lb-ap-tab.lb-on .lb-ap-tnm {
+	color: var(--lb-navy);
+}
+.lb-ap-tdel {
+	width: 18px;
+	padding-right: 4px;
+	color: var(--lb-muted);
+	font-size: 15px;
+	line-height: 1;
+}
+.lb-ap-tdel:hover {
+	color: var(--lb-danger);
+}
+.lb-ap-tadd {
+	grid-column: 4;
+	border: 1px dashed #c9cdd5;
+	border-bottom: 0;
+	background: var(--lb-chip);
+	border-radius: 7px 7px 0 0;
+	margin-bottom: -1px;
+	font: 600 16px / 1 var(--lb-font);
+	color: var(--lb-muted);
+	cursor: pointer;
+}
+.lb-ap-tadd:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+.lb-ap-sp {
+	flex: 1;
+}
+.lb-ap-ft {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+	margin-top: 14px;
+}
+.lb-ap-right {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	background: var(--lb-canvas);
+	padding: 18px;
+	overflow: hidden;
+}
+.lb-ap-pg {
+	position: relative;
+	height: min(640px, calc(100% - 28px));
+	max-width: 100%;
+	background: oklch(100% 0 none);
+	box-shadow: 0 2px 12px oklch(0% 0 none / 0.16);
+	border-radius: 2px;
+	container-type: inline-size;
+}
+.lb-ap-cap {
+	margin-top: 8px;
+	font-size: 12px;
+	color: var(--lb-muted);
+}
+.lb-ap-hd {
+	position: absolute;
+	font-size: calc(2.02cqw * var(--lb-ap-k, 1));
+	font-weight: 700;
+	line-height: 1.25;
+	overflow-wrap: anywhere;
+}
+.lb-ap-hd small {
+	display: block;
+	font-size: calc(1.34cqw * var(--lb-ap-k, 1));
+	font-weight: 400;
+	color: #777;
+}
+.lb-ap-lbl {
+	position: absolute;
+	font-size: calc(1.5cqw * var(--lb-ap-k, 1));
+	font-weight: 700;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.lb-ap-islot {
+	position: absolute;
+	border: 0.5px solid #aaa;
+	background: #f7f9fb;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	font-size: calc(1.5cqw * var(--lb-ap-k, 1));
+	color: #4a9db0;
+}
+.lb-ap-tx {
+	position: absolute;
+	border: 0.5px solid #9aa1ad;
+	background: #f7f9f9;
+	font-size: calc(1.55cqw * var(--lb-ap-k, 1));
+	color: #8a929e;
+	padding: calc(0.8cqw * var(--lb-ap-k, 1)) calc(1cqw * var(--lb-ap-k, 1));
+}
+.lb-ap-tb {
+	position: absolute;
+	display: grid;
+	border-left: 0.5px solid #888;
+	border-top: 0.5px solid #888;
+	cursor: pointer;
+}
+.lb-ap-tb:not(.lb-ap-check):hover {
+	outline: 1.5px solid #9aa9c0;
+	outline-offset: 2px;
+}
+.lb-ap-sel {
+	position: absolute;
+	border: 2px solid var(--lb-navy);
+	border-radius: 3px;
+	pointer-events: none;
+	z-index: 2;
+}
+.lb-ap-tag {
+	position: absolute;
+	transform: translateY(-100%);
+	background: var(--lb-navy);
+	color: oklch(100% 0 none);
+	font-size: calc(1.5cqw * var(--lb-ap-k, 1));
+	font-weight: 600;
+	padding: 1px 6px;
+	border-radius: 4px 4px 0 0;
+	pointer-events: none;
+	z-index: 2;
+}
+.lb-ap-cell {
+	border-right: 0.5px solid #888;
+	border-bottom: 0.5px solid #888;
+	background: oklch(100% 0 none);
+	padding: calc(0.65cqw * var(--lb-ap-k, 1));
+	display: flex;
+	align-items: center;
+	min-width: 0;
+	min-height: 0;
+	overflow: hidden;
+	font-size: calc(1.5cqw * var(--lb-ap-k, 1));
+	line-height: 1.15;
+}
+.lb-ap-cell.lb-ap-h.lb-ap-label {
+	font-family: Georgia, serif;
+	font-weight: 700;
+	color: var(--lb-ink);
+}
+.lb-ap-cell.lb-ap-label {
+	color: var(--lb-ink);
+}
+.lb-ap-clbl {
+	display: block;
+	width: 100%;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+.lb-ap-tb[data-big] .lb-ap-cell.lb-ap-label:not(.lb-ap-h) {
+	align-items: flex-start;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+.lb-ap-tb[data-big] .lb-ap-cell.lb-ap-label:not(.lb-ap-h) .lb-ap-clbl {
+	white-space: pre-wrap;
+}
+.lb-ap-fill {
+	width: 100%;
+	height: 100%;
+	background: rgba(0, 140, 190, 0.08);
+	border: 0.5px solid #aaa;
+	border-radius: 1px;
+}
+.lb-ap-inp {
+	all: unset;
+	box-sizing: border-box;
+	width: 100%;
+	height: 100%;
+	padding: 0 calc(0.4cqw * var(--lb-ap-k, 1));
+	font: inherit;
+	color: var(--lb-ink);
+	resize: none;
+	overflow: hidden;
+	border-radius: 1px;
+}
+.lb-ap-cell.lb-ap-blank .lb-ap-inp {
+	background: rgba(0, 140, 190, 0.08);
+	border: 0.5px solid #aaa;
+}
+.lb-ap-cell.lb-ap-label .lb-ap-inp {
+	background: transparent;
+	border: 0;
+}
+.lb-ap-cell .lb-ap-inp:focus {
+	background: oklch(100% 0 none);
+	outline: 1.5px solid var(--lb-accent);
+}
+.lb-ap-tip {
+	position: absolute;
+	z-index: 5;
+	max-width: 165px;
+	padding: 4px 7px;
+	border-radius: 6px;
+	background: var(--lb-ink);
+	color: oklch(100% 0 none);
+	font-size: 11px;
+	line-height: 1.3;
+	pointer-events: none;
+	box-shadow: 0 4px 12px oklch(0% 0 none / 0.25);
+}
+@media (max-width: 820px) {
+	.lb-modal.lb-ap-modal {
+		flex-direction: column;
+		height: calc(100dvh - 24px);
+	}
+	.lb-ap-left {
+		width: 100%;
+		max-height: 48%;
+		border-right: 0;
+		border-bottom: 1px solid var(--lb-line);
+	}
+	.lb-ap-pg {
+		height: 320px;
+	}
+}
+
 /* ------------------------------------------------------------------ printing */
 /* Only the pages viewer.js rendered for print, as in pdf.js's print service. */
 #printContainer {
@@ -998,6 +1393,7 @@ body.lb-side-open #lbSide {
 	#lbBar,
 	.lb-slot,
 	.lb-restore,
+	.lb-undo,
 	.lb-toast,
 	.lb-hint,
 	.lb-mirror {
