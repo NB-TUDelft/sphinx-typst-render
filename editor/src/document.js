@@ -178,24 +178,38 @@ export async function reopen(bytes) {
   } finally {
     clearTimeout(timer);
     state.onAnalysed = null;
+    state.reopening = false;
+    state.onIdle?.();
   }
   a.pdfViewer.currentPageNumber = Math.min(page, a.pagesCount);
 }
 
-// Resolves once no transform is running, checking every 50 ms.
-const whenIdle = () =>
-  new Promise((resolve) => {
+// Ends any active form-field focus (if requested) and active Draw editing.
+export function finishEditing(blurField = false) {
+  if (blurField) {
+    const active = document.activeElement;
+    if (active?.closest?.('.annotationLayer')) active.blur?.();
+  }
+  app().pdfViewer._layerProperties?.annotationEditorUIManager?.endCurrentEditing?.();
+}
+
+// Resolves once no transform is running (or when maxMs > 0 elapses).
+export function whenIdle(maxMs = 0) {
+  if (!state.busy) return Promise.resolve(true);
+  const deadline = maxMs > 0 ? Date.now() + maxMs : Infinity;
+  return new Promise((resolve) => {
     const check = () => {
-      if (state.busy) setTimeout(check, 50);
-      else resolve();
+      if (!state.busy || Date.now() >= deadline) resolve(!state.busy);
+      else setTimeout(check, 50);
     };
-    check();
+    setTimeout(check, 50);
   });
+}
 
 // Save the live viewer state, let `fn` change it with pdf-lib, reopen.
 export async function transform(fn, targetPage) {
   const a = app();
-  a.pdfViewer._layerProperties?.annotationEditorUIManager?.endCurrentEditing?.();
+  finishEditing();
   // Only wait when busy: an idle editor claims `busy` at once, before any other caller can.
   if (state.busy) await whenIdle();
   state.busy = true;
@@ -217,11 +231,12 @@ export async function transform(fn, targetPage) {
     return result;
   } catch (err) {
     console.error('[typst-editor]', err);
-    toast('Something went wrong: ' + err.message);
+    toast(`Something went wrong: ${err.message}`);
     return null;
   } finally {
     state.busy = false;
     document.body.classList.remove('lb-busy');
+    state.onIdle?.();
   }
 }
 

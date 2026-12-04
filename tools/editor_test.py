@@ -60,6 +60,7 @@ IDB_JS = """async ([name, op, entries]) => {
     const q = fn(t.objectStore('autosave')); t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); });
   let out = null;
   if (op === 'seed') for (const [k, time, n] of entries) await run('readwrite', s => s.put({ bytes: new Uint8Array(n), time }, k));
+  if (op === 'clear') await run('readwrite', s => s.clear());
   if (op === 'dump') { out = {}; for (const k of await run('readonly', s => s.getAllKeys())) {
     const v = await run('readonly', s => s.get(k)); out[k] = [v?.bytes?.length ?? null, v?.time ?? null]; } }
   db.close();
@@ -712,13 +713,17 @@ def check_reloads(pg, cov, record, version_file):
     pg.evaluate("window.typstRenderEditor.autosaveNow().then(() => true)")
     for _ in range(3):
         pg.click("#lbZoomIn")
+    pg.wait_for_function("document.getElementById('lbZoomValue')?.textContent !== '100%'", timeout=10000)
     time.sleep(0.5)
     pg.evaluate(SCROLL_END_JS)
-    time.sleep(0.5)
+    pg.wait_for_function("document.getElementById('viewerContainer').scrollTop > 0", timeout=10000)
+    time.sleep(0.6)
     before = pg.evaluate(PLACE_JS)
     cov.save()
     pg.reload()
     wait_editor(pg)
+    pg.wait_for_function("document.getElementById('viewerContainer').scrollTop > 0", timeout=10000)
+    time.sleep(0.3)
     after = pg.evaluate(PLACE_JS)
     record(
         "34_reload_returns_to_place",
@@ -733,11 +738,17 @@ def check_reloads(pg, cov, record, version_file):
     page = version_file.parent / "viewer.html"
     served_page = page.read_text(encoding="utf-8")
 
+    deploy_ts = time.time()
+
     def deploy(version, bundle=True):
         """The site now serves `version`; with bundle=False only version.json says so (a stale page)."""
+        nonlocal deploy_ts
+        deploy_ts += 2.0
         version_file.write_text(json.dumps({"version": version}) + "\n", encoding="utf-8")
+        os.utime(version_file, (deploy_ts, deploy_ts))
         if bundle:
             page.write_text(served_page.replace(f"?v={running}", f"?v={version}"), encoding="utf-8")
+            os.utime(page, (deploy_ts, deploy_ts))
 
     try:
         # A tab in use: the bar offers the reload, and the work and place come back.
@@ -787,16 +798,23 @@ def check_reloads(pg, cov, record, version_file):
         claimed = pg.evaluate("[...document.querySelectorAll('.lb-toast')].some(t => t.innerText.includes('updated'))")
         pg.evaluate(HIDE_TAB_JS)
         found = pg.evaluate("window.typstRenderEditor.checkForUpdate({ hiddenMs: 300 })")
+        hidden_no_bar = not pg.query_selector("#lbUpdate")
+        pg.evaluate("""() => {
+            Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+            Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+            document.dispatchEvent(new Event('visibilitychange'));
+        }""")
         pg.wait_for_selector("#lbUpdate", state="visible", timeout=10000)
         pg.click("#lbUpdateClose")
         record(
             "39_reloads_by_itself_once_per_release",
-            found == "99.0.2" and not claimed and not pg.query_selector("#lbUpdate"),
-            f"no update claimed: {not claimed}; bar shown, then put off with x",
+            found == "99.0.2" and not claimed and hidden_no_bar and not pg.query_selector("#lbUpdate"),
+            f"no update claimed: {not claimed}; hidden kept restore bar: {hidden_no_bar}; bar shown on visible, then put off with x",
         )
 
         # Work that cannot be saved is never thrown away by a reload: the bar's
         # Reload says so and the page stays.
+        deploy("99.0.2b", bundle=False)
         pg.evaluate("""() => { IDBObjectStore.prototype.put = function () {
             throw new DOMException('test: the disk is full', 'QuotaExceededError'); }; }""")
         set_field(pg, "name", "Typed while saving fails")
@@ -816,9 +834,9 @@ def check_reloads(pg, cov, record, version_file):
         # A visible tab waits until typing pauses, resets on new input, and then reloads cleanly.
         deploy("99.0.3")
         set_field(pg, "name", "Active before update")
-        pg.evaluate("window.typstRenderEditor.checkForUpdate({ idleMs: 1200 })")
+        pg.evaluate("window.typstRenderEditor.checkForUpdate({ idleMs: 2500 })")
         pg.wait_for_selector("#lbUpdate", state="visible", timeout=10000)
-        time.sleep(0.3)
+        time.sleep(0.5)
         set_field(pg, "name", "Typed while update waited")
         still_here = bool(pg.query_selector("#lbUpdate"))
         cov.save()
@@ -847,6 +865,118 @@ def check_reloads(pg, cov, record, version_file):
             "42_later_defers_auto_reload",
             not pg.query_selector("#lbUpdate") and not pg.locator(".lb-toast", has_text="99.0.4").count(),
             "dismissed bar stayed dismissed even after tab hidden",
+        )
+
+        # A newer release (99.0.5) resets deferred and shows the bar when visible.
+        pg.evaluate("""() => {
+            Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+            Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+        }""")
+        deploy("99.0.5")
+        pg.evaluate("window.typstRenderEditor.checkForUpdate()")
+        pg.wait_for_selector("#lbUpdate", state="visible", timeout=10000)
+        record(
+            "49a_newer_release_resets_deferred",
+            bool(pg.query_selector("#lbUpdate")),
+            "99.0.5 offered after 99.0.4 was dismissed",
+        )
+
+        # Active focused field (without blur) is saved by saveNow() before reload.
+        pg.fill('[name="name"]', "Focused before reload")
+        cov.save()
+        with pg.expect_navigation(timeout=30000):
+            pg.click("#lbUpdateReload")
+        wait_editor(pg)
+        record(
+            "49b_focused_field_saved_before_reload",
+            field_value(pg, "name") == "Focused before reload",
+            f"name={field_value(pg, 'name')!r}",
+        )
+
+        # An open modal prevents auto-reload without spinning, and closing it lets reload finish later.
+        pg.click("#lbInsertBlank")
+        pg.wait_for_selector(TEXT_PAGE_OK, state="visible", timeout=10000)
+        deploy("99.0.5b", bundle=False)
+        pg.evaluate("window.typstRenderEditor.checkForUpdate({ idleMs: 100 })")
+        time.sleep(0.4)
+        modal_blocked = bool(pg.query_selector(".lb-modal")) and "99.0.5b" not in (
+            pg.evaluate("document.body.innerText") or ""
+        )
+        pg.evaluate("document.getElementById('lbUpdateClose')?.click()")
+        pg.keyboard.press("Escape")
+        pg.wait_for_selector(".lb-modal", state="detached", timeout=10000)
+        record(
+            "49d_modal_blocks_autoreload",
+            modal_blocked,
+            "open modal blocked auto-reload without reload loop",
+        )
+
+        # Quiet update reload on an unedited document suppresses the New logbook welcome modal.
+        pg.evaluate(IDB_JS, [STORE, "clear", []])
+        deploy("99.0.7")
+        pg.evaluate(HIDE_TAB_JS)
+        cov.save()
+        with pg.expect_navigation(timeout=30000):
+            pg.evaluate("window.typstRenderEditor.checkForUpdate({ hiddenMs: 200 })")
+        pg.wait_for_function("() => window.typstRenderEditor.state().ready", timeout=30000)
+        time.sleep(0.8)
+        no_welcome = not pg.query_selector("#lbWelcomeStart")
+        record(
+            "49e_quiet_reload_unedited_no_welcome",
+            no_welcome,
+            "quiet update reload on unedited doc did not open welcome modal",
+        )
+
+        # Draw mode (annotationEditorMode > 0) blocks auto-reload without spinning.
+        pg.click("#lbToolDraw")
+        deploy("99.0.8", bundle=False)
+        pg.evaluate("window.typstRenderEditor.checkForUpdate({ idleMs: 100 })")
+        time.sleep(0.4)
+        draw_blocked = "99.0.8" not in (pg.evaluate("document.body.innerText") or "") and bool(
+            pg.query_selector("#lbUpdate")
+        )
+        pg.evaluate("document.getElementById('lbUpdateClose')?.click()")
+        pg.click("#lbToolSelect")
+        record("49f_draw_mode_blocks_autoreload", draw_blocked, "Draw mode deferred auto-reload without reload loop")
+
+        # Wheel/scroll activity resets the visible-tab idle timer before reload.
+        deploy("99.0.9")
+        pg.evaluate("window.typstRenderEditor.checkForUpdate({ idleMs: 2000 })")
+        pg.wait_for_selector("#lbUpdate", state="visible", timeout=10000)
+        time.sleep(0.6)
+        pg.evaluate(
+            "document.getElementById('viewerContainer').dispatchEvent(new WheelEvent('wheel', { deltaY: 20, bubbles: true }))"
+        )
+        time.sleep(1.5)
+        still_before_idle = bool(pg.query_selector("#lbUpdate"))
+        cov.save()
+        with pg.expect_navigation(timeout=30000):
+            pass
+        wait_editor(pg)
+        toast = pg.locator(".lb-toast", has_text="updated").inner_text(timeout=10000)
+        record(
+            "49g_wheel_resets_idle_and_reloads",
+            still_before_idle and "99.0.9" in toast,
+            f"stayed before idle={still_before_idle}; {toast!r}",
+        )
+
+        # Blocked sessionStorage aborts auto-reload so stale cached viewer.html cannot loop.
+        deploy("99.0.6", bundle=False)
+        pg.evaluate(HIDE_TAB_JS)
+        pg.evaluate("""() => {
+            window.__noReloadSentinel = 1;
+            Object.defineProperty(window, 'sessionStorage', {
+                configurable: true,
+                get: () => ({ getItem: () => null, setItem: () => { throw new Error('blocked'); }, removeItem: () => {} })
+            });
+            window.typstRenderEditor.checkForUpdate({ hiddenMs: 200 });
+        }""")
+        time.sleep(0.6)
+        stayed = pg.evaluate("window.__noReloadSentinel === 1 && document.hidden === true")
+        record(
+            "49c_blocked_session_aborts_autoreload",
+            stayed,
+            "did not reload or loop when sessionStorage failed",
         )
     finally:
         version_file.write_text(json.dumps({"version": running}) + "\n", encoding="utf-8")

@@ -21,6 +21,7 @@ export const state = {
   reopening: false,
   busy: false,
   onAnalysed: null,
+  onIdle: null,
   saveKey: null, // autosave key, see saveKeyOf() in storage.js
   slots: [], // [{name, ordinal, rect:[x1,y1,x2,y2], exercise}]
   pageInfo: [], // per page: {added, kind, exercise}
