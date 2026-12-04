@@ -22,6 +22,19 @@ always_read: true
     translate into `v: 2` on save; unmappable mixed/numbered/1-column pages
     disable **Edit page** with an explanation rather than dropping content).
   - `v: 2`: explicit `fields` / `slots` lookup with zero field-name parsing.
+    Its kind section also holds the block headings: `image.label`,
+    `image.notesLabel`, `text.labels[]`, `table.tables[i].label` and
+    `table.notesLabel` (absent means the default: none above a block,
+    `Notes:` above a notes box; an empty string means no heading). A `v: 1`
+    block's `label` maps onto these, so a `1.1.4` "Notes" heading survives an
+    edit.
+- `v: 2` was settled at the `1.1.5` release; the heading fields were added to it
+  before that release, so no page in a student's hands lacks them by design.
+  From `1.1.5` on, every change follows the steps below.
+- An added page takes the size of the document's first page (an edited page
+  keeps its own size), falling back to A4 when a side is outside
+  `300`–`3000` pt. The size is not stored in the layout: it is the PDF page's
+  own `MediaBox`.
 - Any release or PR that changes the stored layout schema or AcroForm/slot
   structure must:
   1. Increment `CURRENT_LAYOUT_VERSION` (`v`).

@@ -736,6 +736,13 @@ def check_add_edit_table_and_fonts(pg, cov, record, out, png_path):
 
     # Table tab: 1..3 tables, arbitrary header/body cell editing, auto-width, hard stops, Check step, Back keeps choices.
     pg.click("#lbTabTable")
+    # The test sheet is 170 x 135 mm, and added pages take its size: next to the
+    # default 5-row table there is no room for a second one until it shrinks.
+    small_page_full = pg.get_attribute("#lbTableAdd", "title") == "No room for another table" and pg.is_disabled(
+        "#lbTableAdd"
+    )
+    for _ in range(3):
+        pg.click("#lbTableRowsMinus")
     pg.click("#lbTableAdd")
     pg.click("#lbTableTab_0")
     pg.click("#lbTableLarge")
@@ -773,8 +780,14 @@ def check_add_edit_table_and_fonts(pg, cov, record, out, png_path):
     pg.click("#lbTableColsPlus")
     record(
         "44a_table_r1_r2_and_auto_width",
-        del_pos != "absolute" and stepper_focus_ok and tip_ok and preview_stopped and two_line_preview_ok and r1r2_ok,
-        f"del_pos={del_pos!r}, stepper_focus={stepper_focus_ok}, tip={tip_ok}, stopped={preview_stopped}, two_line={two_line_preview_ok}, r1r2={r1r2_ok}",
+        small_page_full
+        and del_pos != "absolute"
+        and stepper_focus_ok
+        and tip_ok
+        and preview_stopped
+        and two_line_preview_ok
+        and r1r2_ok,
+        f"small_page_full={small_page_full}, del_pos={del_pos!r}, stepper_focus={stepper_focus_ok}, tip={tip_ok}, stopped={preview_stopped}, two_line={two_line_preview_ok}, r1r2={r1r2_ok}",
     )
 
     # Clicking table 2 in preview selects Table 2 tab.
@@ -796,10 +809,22 @@ def check_add_edit_table_and_fonts(pg, cov, record, out, png_path):
     pg.click("#lbAddPageConfirm")
     pg.wait_for_function(IDLE_PAGES_JS, arg=pages_before + 1, timeout=30000)
     tbl_info = pg.evaluate("window.typstRenderEditor.state().pageInfo.at(-1)")
+    # An added page takes the worksheet's size (170 x 135 mm here), not A4.
+    sizes = pg.evaluate(
+        """n => [1, n].map((i) => {
+          const r = document.querySelector(`.page[data-page-number='${i}']`).getBoundingClientRect();
+          return Math.round((r.width / r.height) * 1000) / 1000;
+        })""",
+        pages_before + 1,
+    )
     record(
         "44_check_table_page_and_insert",
-        check_clean and back_kept and tbl_info["kind"] == "table" and len(tbl_info["layout"]["table"]["tables"]) == 2,
-        f"clean={check_clean}, back_kept={back_kept}",
+        check_clean
+        and back_kept
+        and tbl_info["kind"] == "table"
+        and len(tbl_info["layout"]["table"]["tables"]) == 2
+        and abs(sizes[0] - sizes[1]) < 0.01,
+        f"clean={check_clean}, back_kept={back_kept}, page shapes={sizes}",
     )
 
     # Large-row DoNotScroll: 2-line cap (keeping line 2 across '.!?') + regular 1-line no-scroll + live hint.
@@ -1146,6 +1171,7 @@ def check_fixture_compatibility(pg, cov, record, out):
     pg.wait_for_selector('.lb-ap-tb[data-t="0"]', state="visible")
     v1_hdr0 = pg.input_value('.lb-ap-tb[data-t="0"] [data-r="h"][data-c="0"] .lb-ap-inp')
     v1_lbl0 = pg.input_value('.lb-ap-tb[data-t="0"] [data-r="0"][data-c="0"] .lb-ap-inp')
+    v1_notes_head = pg.input_value("#lbTableNotesLabel")
     pg.click("#lbTableRowsPlus")  # 2 -> 3 rows (lossless)
     pg.click(ADD_PAGE_OK)
     pg.wait_for_selector("#lbAddPageConfirm", state="visible")
@@ -1157,7 +1183,9 @@ def check_fixture_compatibility(pg, cov, record, out):
     v1_kept = (
         v1_hdr0 == "Sample"
         and v1_lbl0 == "Run A"
+        and v1_notes_head == "Notes"
         and v1_lay.get("v") == 2
+        and v1_lay["table"].get("notesLabel") == "Notes"
         and field_value(pg, fmap["tbl:0:h:c1"]) == "Current"
         and field_value(pg, fmap["tbl:0:r0:c1"]) == "1.2"
         and field_value(pg, fmap["tbl:0:r0:c2"]) == "mA"
@@ -1178,7 +1206,7 @@ def check_fixture_compatibility(pg, cov, record, out):
     record(
         "50b_fixture_v114_edit_table_and_disable_mixed",
         v1_kept and mixed_disabled and mixed_no_modal and mixed_toast and mixed_cell == "Mixed v114 cell",
-        f"v1_kept={v1_kept}, disabled={mixed_disabled}, no_modal={mixed_no_modal}, toast={mixed_toast}",
+        f"v1_kept={v1_kept}, notes_head={v1_notes_head!r}, disabled={mixed_disabled}, no_modal={mixed_no_modal}, toast={mixed_toast}",
     )
 
     # 1.1.5 fixture (v2): Table, Image, Text edit cleanly preserving v2 IDs, fields, slots, and answers.
@@ -1187,6 +1215,7 @@ def check_fixture_compatibility(pg, cov, record, out):
     pg.click("#lbEditPage")
     pg.wait_for_selector("#lbTableRowsPlus", state="visible")
     pg.click("#lbTableRowsPlus")
+    pg.fill("#lbTableLabel", "Samples")
     pg.click(ADD_PAGE_OK)
     pg.click("#lbAddPageConfirm")
     pg.wait_for_selector("#lbEditUndoClose", state="visible", timeout=30000)
@@ -1196,6 +1225,7 @@ def check_fixture_compatibility(pg, cov, record, out):
     v2_tbl_ok = (
         v2_t_lay.get("v") == 2
         and v2_t_lay["table"]["tables"][0]["rowIds"] == ["0", "1", "2"]
+        and v2_t_lay["table"]["tables"][0].get("label") == "Samples"
         and field_value(pg, tf["tbl:0:h:c1"]) == "Signal"
         and field_value(pg, tf["tbl:0:r0:c1"]) == "42"
         and field_value(pg, tf["tbl:0:r1:c2"]) == "ERR"
@@ -1225,10 +1255,18 @@ def check_fixture_compatibility(pg, cov, record, out):
         field_value(pg, v2_x_lay["fields"]["text:0"]) == "v115 text 1"
         and field_value(pg, v2_x_lay["fields"]["text:1"]) == "v115 text 2"
     )
+    # The fixture's sheet is not A4 but its added pages are: an edited page keeps its own size.
+    ratios = pg.evaluate(
+        """() => [1, 2, 3, 4].map((n) => {
+          const r = document.querySelector(`.page[data-page-number='${n}']`).getBoundingClientRect();
+          return r.width / r.height;
+        })"""
+    )
+    same_size = abs(ratios[0] - 595.28 / 841.89) > 0.1 and all(abs(r - 595.28 / 841.89) < 0.01 for r in ratios[1:])
     record(
         "50c_fixture_v115_edit_v2_roundtrip",
-        v2_tbl_ok and v2_img_ok and v2_txt_ok,
-        f"tbl={v2_tbl_ok}, img={v2_img_ok}, txt={v2_txt_ok}",
+        v2_tbl_ok and v2_img_ok and v2_txt_ok and same_size,
+        f"tbl={v2_tbl_ok}, img={v2_img_ok}, txt={v2_txt_ok}, ratios={[round(r, 3) for r in ratios]}",
     )
 
     # Return cleanly to the main worksheet before reload checks.

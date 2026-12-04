@@ -7,6 +7,7 @@ import {
   BODY_ROW_H,
   CELL_INSET,
   canAddTable,
+  cleanLabel,
   computeColumnWidths,
   defaultChoice,
   defaultTable,
@@ -14,14 +15,18 @@ import {
   HEADER_ROW_H,
   IMAGE_CMAX,
   IMAGE_RMAX,
+  LABEL_MAX,
   LARGE_ROW_H,
   layoutPage,
   MARGIN,
   maxHeadingLines,
+  maxImageRows,
   maxRowsForTable,
+  maxTextCount,
   nextSeqId,
   nextTableId,
   normalizeChoice,
+  pageSize,
   TABLE_CMAX,
   TABLE_CMIN,
   TABLE_TMAX,
@@ -75,11 +80,32 @@ function stepper(label, id, value, lo, hi, onStep) {
   return $('div', { class: 'lb-ap-row' }, $('span', {}, label), $('span', { class: 'lb-ap-st' }, minus, $('span', { id: `${id}Val` }, String(value)), plus));
 }
 
+// The page being composed (its size and heading lines), as layout.js takes it.
 const headingOpts = (ctx) => {
-  const raw = estimateHeadingLines(ctx.s.kind, ctx.s.exercise);
-  const cap = ctx.s.kind === 'table' ? maxHeadingLines(ctx.s.table.tables) : raw;
-  return { headingLines: Math.min(raw, cap) };
+  const { width, height } = ctx.page;
+  const base = { width, height, notesLabel: ctx.s.table.notesLabel };
+  const raw = estimateHeadingLines(ctx.s.kind, ctx.s.exercise, width);
+  const cap = ctx.s.kind === 'table' ? maxHeadingLines(ctx.s.table.tables, base) : raw;
+  return { ...base, headingLines: Math.min(raw, cap) };
 };
+const contentW = (ctx) => ctx.page.width - 2 * MARGIN;
+const imageOpts = (ctx, extra = {}) => ({ ...headingOpts(ctx), ...ctx.s.image, ...extra });
+
+// A one-line heading above a block ("Samples", "Notes:"), as 1.1.4 had. An
+// empty heading can only be started while the page has room for its line.
+function headingInput(ctx, id, text, value, set, hasRoom) {
+  const inp = $('input', { id, type: 'text', maxlength: String(LABEL_MAX), placeholder: 'None', autocomplete: 'off' });
+  inp.value = value ?? '';
+  if (!cleanLabel(inp.value) && !hasRoom()) {
+    inp.disabled = true;
+    inp.title = 'No room for a heading. Make room on the page first.';
+  }
+  inp.addEventListener('input', () => {
+    set(inp.value);
+    ctx.render();
+  });
+  return $('label', { class: 'lb-ap-fld lb-ap-hfld' }, $('span', {}, text), inp);
+}
 
 function tableLabelsFit(t, widths, font, skip = null) {
   if (!font) return true;
@@ -92,10 +118,10 @@ function tableLabelsFit(t, widths, font, skip = null) {
   return true;
 }
 
-function snapshotOverflowing(t, font, selfIsHeader, selfR, selfC) {
+function snapshotOverflowing(t, font, selfIsHeader, selfR, selfC, cw) {
   const skip = new Set();
   if (!font) return skip;
-  const widths = computeColumnWidths(t, A4.width - 2 * MARGIN);
+  const widths = computeColumnWidths(t, cw);
   for (let c = 0; c < t.cols; c++) {
     if (!(selfIsHeader && c === selfC) && !cellFits(t, widths, font, true, 0, c)) skip.add(`h:${c}`);
     for (let r = 0; r < t.rows; r++) {
@@ -105,7 +131,7 @@ function snapshotOverflowing(t, font, selfIsHeader, selfR, selfC) {
   return skip;
 }
 
-function fitLabelPrefix(t, assign, text, font, skip) {
+function fitLabelPrefix(t, assign, text, font, skip, cw) {
   const chars = [...text];
   let lo = 0;
   let hi = chars.length;
@@ -114,7 +140,7 @@ function fitLabelPrefix(t, assign, text, font, skip) {
     const mid = (lo + hi) >> 1;
     const candidate = chars.slice(0, mid).join('');
     assign(candidate);
-    if (tableLabelsFit(t, computeColumnWidths(t, A4.width - 2 * MARGIN), font, skip)) {
+    if (tableLabelsFit(t, computeColumnWidths(t, cw), font, skip)) {
       best = candidate;
       lo = mid + 1;
     } else {
@@ -133,6 +159,14 @@ function trimTablesToFit(ctx) {
   }
 }
 
+// After a change that takes room (notes box, another page kind or exercise),
+// keeps the images and text boxes within what the page holds.
+function fitToPage(ctx) {
+  if (ctx.s.kind === 'table') trimTablesToFit(ctx);
+  if (ctx.s.kind === 'image') ctx.s.image.rows = Math.min(ctx.s.image.rows, maxImageRows(imageOpts(ctx)));
+  if (ctx.s.kind === 'text') ctx.s.text.count = Math.min(ctx.s.text.count, maxTextCount(headingOpts(ctx), ctx.s.text.labels));
+}
+
 function syncTableArrays(t) {
   t.colIds = Array.isArray(t.colIds) ? t.colIds : [];
   t.rowIds = Array.isArray(t.rowIds) ? t.rowIds : [];
@@ -147,6 +181,7 @@ function syncTableArrays(t) {
 
 function buildImageControls(ctx) {
   const img = ctx.s.image;
+  const maxRows = Math.max(img.rows, maxImageRows(imageOpts(ctx)));
   const label = $('span', { class: 'lb-ap-gl', id: 'lbImageGridLabel', 'aria-live': 'polite' });
   const grid = $('div', { class: 'lb-ap-grid', id: 'lbAddImageGrid', role: 'grid', 'aria-label': 'Images on the page' });
   const show = (cols, rows) => {
@@ -166,14 +201,17 @@ function buildImageControls(ctx) {
         'data-c': c,
         'data-r': r,
         'aria-label': `${c} across, ${r} down`,
+        ...(r > maxRows ? { disabled: '', title: 'No room for this many rows on this page' } : {}),
         onclick: () => {
           img.cols = c;
           img.rows = r;
           ctx.render();
         },
       });
-      cell.addEventListener('mouseenter', () => show(c, r));
-      cell.addEventListener('focus', () => show(c, r));
+      if (r <= maxRows) {
+        cell.addEventListener('mouseenter', () => show(c, r));
+        cell.addEventListener('focus', () => show(c, r));
+      }
       grid.append(cell);
     }
   }
@@ -183,22 +221,67 @@ function buildImageControls(ctx) {
   notesCheck.checked = img.notes;
   notesCheck.addEventListener('change', () => {
     img.notes = notesCheck.checked;
+    fitToPage(ctx);
     ctx.render();
   });
+  const fitsWith = (extra) => () => maxImageRows(imageOpts(ctx, extra)) >= img.rows;
   return [
     $('div', { class: 'lb-ap-sub' }, 'How many images on the page?'),
     $('div', { class: 'lb-ap-gw' }, grid, label),
+    headingInput(
+      ctx,
+      'lbImageLabel',
+      'Heading above the images (optional)',
+      img.label,
+      (v) => {
+        img.label = v;
+      },
+      fitsWith({ label: 'x' }),
+    ),
     $('label', { class: 'lb-ap-ck' }, $('span', {}, 'Notes box underneath'), notesCheck),
+    img.notes
+      ? headingInput(
+          ctx,
+          'lbImageNotesLabel',
+          'Notes heading (optional)',
+          img.notesLabel,
+          (v) => {
+            img.notesLabel = v;
+          },
+          fitsWith({ notesLabel: 'x' }),
+        )
+      : null,
     $('p', { class: 'lb-ap-muted' }, img.notes ? 'Untick it and the images fill the page.' : 'The images fill the page.'),
-  ];
+  ].filter(Boolean);
 }
 
 function buildTextControls(ctx) {
+  const txt = ctx.s.text;
+  if (!Array.isArray(txt.labels)) txt.labels = [];
+  const opts = headingOpts(ctx);
+  const maxN = Math.max(txt.count, maxTextCount(opts, txt.labels));
+  const headings = Array.from({ length: txt.count }, (_, i) =>
+    headingInput(
+      ctx,
+      `lbTextLabel_${i}`,
+      txt.count === 1 ? 'Heading (optional)' : `Heading of box ${i + 1} (optional)`,
+      txt.labels[i],
+      (v) => {
+        txt.labels[i] = v;
+      },
+      () => {
+        const probe = [...txt.labels];
+        probe[i] = 'x';
+        return maxTextCount(opts, probe) >= txt.count;
+      },
+    ),
+  );
   return [
-    stepper('Text boxes', 'lbTextCount', ctx.s.text.count, 1, TEXT_MAX, (d) => {
-      ctx.s.text.count = Math.max(1, Math.min(TEXT_MAX, ctx.s.text.count + d));
+    stepper('Text boxes', 'lbTextCount', txt.count, 1, Math.min(TEXT_MAX, maxN), (d) => {
+      txt.count = Math.max(1, Math.min(TEXT_MAX, maxN, txt.count + d));
       ctx.render();
     }),
+    ...headings,
     $('p', { class: 'lb-ap-muted' }, 'The boxes share the page equally.'),
   ];
 }
@@ -293,6 +376,31 @@ function buildTableControls(ctx) {
       ctx.render();
     }),
     $('label', { class: 'lb-ap-ck' }, $('span', { class: 'lb-ap-ck-txt' }, $('span', {}, 'Large rows'), $('small', {}, 'Room for 2 lines in each row')), largeCheck),
+    headingInput(
+      ctx,
+      'lbTableLabel',
+      `Heading of table ${tbl.cur + 1} (optional)`,
+      t.label,
+      (v) => {
+        t.label = v;
+      },
+      () =>
+        maxRowsForTable(
+          tables.map((x, i) => (i === tbl.cur ? { ...x, label: 'x' } : x)),
+          tbl.cur,
+          opts,
+        ) >= t.rows,
+    ),
+    headingInput(
+      ctx,
+      'lbTableNotesLabel',
+      'Heading of the text box below (optional)',
+      tbl.notesLabel,
+      (v) => {
+        tbl.notesLabel = v;
+      },
+      () => tables.every((x, i) => maxRowsForTable(tables, i, { ...opts, notesLabel: 'x' }) >= x.rows),
+    ),
     $('p', { class: 'lb-ap-muted' }, 'Click any cell on the page to type a fixed heading or label. Leave any cell blank for a fill-in box. A text box fills the space below.'),
   ];
 }
@@ -402,21 +510,22 @@ function buildTablePreview(ctx, block, W, H) {
         if (inp.isConnected) applyValue(inp.value);
       });
       assign(lastValid);
-      const skip = snapshotOverflowing(t, ctx.font, cell.isHeader, cell.bodyRow, cell.c);
+      const cw = contentW(ctx);
+      const skip = snapshotOverflowing(t, ctx.font, cell.isHeader, cell.bodyRow, cell.c, cw);
       assign(val);
-      let widths = computeColumnWidths(t, A4.width - 2 * MARGIN);
+      let widths = computeColumnWidths(t, cw);
       let full = false;
       if (!pending && ctx.font && !tableLabelsFit(t, widths, ctx.font, skip)) {
         full = true;
         if ([...val].length <= [...lastValid].length + 2) {
           assign(lastValid);
-          if (tableLabelsFit(t, computeColumnWidths(t, A4.width - 2 * MARGIN), ctx.font, skip)) val = lastValid;
-          else val = fitLabelPrefix(t, assign, val, ctx.font, skip);
+          if (tableLabelsFit(t, computeColumnWidths(t, cw), ctx.font, skip)) val = lastValid;
+          else val = fitLabelPrefix(t, assign, val, ctx.font, skip, cw);
         } else {
-          val = fitLabelPrefix(t, assign, val, ctx.font, skip);
+          val = fitLabelPrefix(t, assign, val, ctx.font, skip, cw);
         }
         assign(val);
-        widths = computeColumnWidths(t, A4.width - 2 * MARGIN);
+        widths = computeColumnWidths(t, cw);
         const pos = Math.min(inp.selectionStart ?? val.length, val.length);
         inp.value = val;
         if (document.activeElement === inp) {
@@ -447,6 +556,8 @@ function renderPreview(ctx) {
   ctx.tablePos = [];
   ctx.pgEl.replaceChildren();
   ctx.pgEl.style.aspectRatio = `${W} / ${H}`;
+  // The preview's type sizes are set for an A4-wide page; scale them to this one.
+  ctx.pgEl.style.setProperty('--lb-ap-k', String(A4.width / W));
 
   const ht = $('span', {}, heading.title);
   if (ctx.s.kind === 'table') {
@@ -468,6 +579,7 @@ function renderPreview(ctx) {
     } else if (b.kind === 'label') {
       const lb = $('div', { class: 'lb-ap-lbl' }, b.text);
       lb.style.left = pct(b.x, W);
+      lb.style.width = pct(b.w, W);
       lb.style.top = pct(H - (b.y + 10), H);
       ctx.pgEl.append(lb);
     } else if (b.kind === 'text') {
@@ -485,7 +597,10 @@ function renderPreview(ctx) {
 }
 
 function renderAll(ctx, focusSel = null) {
-  const prevFocusId = ctx.dlg?.contains(document.activeElement) ? document.activeElement.id : '';
+  const prevEl = ctx.dlg?.contains(document.activeElement) ? document.activeElement : null;
+  const prevFocusId = prevEl?.id || '';
+  // The controls are rebuilt, so a heading being typed keeps its caret.
+  const caret = prevEl?.type === 'text' ? [prevEl.selectionStart, prevEl.selectionEnd] : null;
   ctx.titleEl.textContent = ctx.checking ? 'Check your table page' : ctx.isEdit ? `Edit page ${ctx.pageNumber}` : 'Add a page';
   ctx.exWrap.hidden = ctx.checking;
   ctx.tabsEl.hidden = ctx.checking;
@@ -548,9 +663,16 @@ function renderAll(ctx, focusSel = null) {
     (prevFocusId && ctx.dlg?.querySelector(`#${CSS.escape(prevFocusId)}:not(:disabled)`)) ||
     (ctx.dlg && !ctx.dlg.contains(document.activeElement) ? ctx.dlg.querySelector('button:not(:disabled), select:not(:disabled)') : null);
   target?.focus?.();
+  if (caret && target?.id === prevFocusId && target.type === 'text') {
+    try {
+      target.setSelectionRange(...caret);
+    } catch {}
+  }
 }
 
-export function askAddPage({ preselect, initial = null, pageNumber = null, checkLoss = null } = {}) {
+// pageSize: { width, height } in PDF points of the page to make (the
+// document's own size); A4 when missing or not sane.
+export function askAddPage({ preselect, initial = null, pageNumber = null, checkLoss = null, pageSize: size = null } = {}) {
   return new Promise((resolve) => {
     const prev = document.activeElement;
     const isEdit = Boolean(initial);
@@ -568,6 +690,7 @@ export function askAddPage({ preselect, initial = null, pageNumber = null, check
 
     const ctx = {
       s,
+      page: pageSize(size?.width, size?.height),
       isEdit,
       pageNumber,
       checking: false,
@@ -651,7 +774,7 @@ export function askAddPage({ preselect, initial = null, pageNumber = null, check
             'data-k': k,
             onclick: () => {
               ctx.s.kind = k;
-              if (k === 'table') trimTablesToFit(ctx);
+              fitToPage(ctx);
               ctx.render(`#lbTab${label}`);
             },
           },
@@ -663,7 +786,7 @@ export function askAddPage({ preselect, initial = null, pageNumber = null, check
 
     select.addEventListener('change', () => {
       ctx.s.exercise = select.value;
-      if (ctx.s.kind === 'table') trimTablesToFit(ctx);
+      fitToPage(ctx);
       ctx.render();
     });
 

@@ -1,4 +1,4 @@
-"""Exhaustive geometry checks for the editor's pure A4 layout engine (editor/src/layout.js)."""
+"""Exhaustive geometry checks for the editor's pure layout engine (editor/src/layout.js), on several page sizes."""
 
 from __future__ import annotations
 
@@ -20,6 +20,9 @@ import {
   MIN_TEXT_H,
   IMAGE_CMAX,
   IMAGE_RMAX,
+  LABEL_H,
+  MIN_IMG_H,
+  NOTES_LABEL,
   TABLE_CMIN,
   TABLE_CMAX,
   TEXT_MAX,
@@ -30,8 +33,12 @@ import {
   estimateHeadingLines,
   layoutPage,
   maxHeadingLines,
+  maxImageRows,
   maxRowsForTable,
+  maxTextCount,
   nextTableId,
+  normalizeChoice,
+  pageSize,
 } from %s;
 
 const rectInBounds = (r, minX, maxX, minY, maxY) =>
@@ -48,12 +55,19 @@ const rectsOverlap = (a, b) =>
   a.y < b.y + b.h - 1e-4 &&
   a.y + a.h > b.y + 1e-4;
 
+// The page options the composer and the page drawing pass for a choice.
+function pageOpts(choice, size) {
+  const base = { width: size.width, height: size.height, notesLabel: normalizeChoice(choice).table.notesLabel };
+  const raw = estimateHeadingLines(choice.kind, choice.exercise, size.width);
+  const cap = choice.kind === 'table' ? maxHeadingLines(choice.table?.tables, base) : raw;
+  return { ...base, headingLines: Math.min(raw, cap) };
+}
+
 let checked = 0;
-function assertLayoutFits(choice, label) {
-  const raw = estimateHeadingLines(choice.kind, choice.exercise);
-  const cap = choice.kind === 'table' ? maxHeadingLines(choice.table?.tables) : raw;
-  const page = layoutPage(choice, { headingLines: Math.min(raw, cap) });
-  const { width, margin, heading, blocks } = page;
+function assertLayoutFits(choice, label, size = A4) {
+  const page = layoutPage(choice, pageOpts(choice, size));
+  const { width, height, margin, heading, blocks } = page;
+  if (width !== size.width || height !== size.height) throw new Error(`Page size not used (${label})`);
   const maxX = width - margin;
   const maxY = heading.bottomY;
   for (let i = 0; i < blocks.length; i++) {
@@ -72,6 +86,7 @@ function assertLayoutFits(choice, label) {
           throw new Error(`Image slot out of bounds (${label})`);
         }
       }
+      if (b.slots.some((sl) => sl.h < MIN_IMG_H - 1e-4)) throw new Error(`Image slot below MIN_IMG_H (${label})`);
       for (let a = 0; a < b.slots.length; a++) {
         for (let k = a + 1; k < b.slots.length; k++) {
           if (rectsOverlap(b.slots[a], b.slots[k])) {
@@ -102,44 +117,133 @@ function assertLayoutFits(choice, label) {
       throw new Error(`Trailing text box too short (${label}): ${trailing?.h}`);
     }
   }
+  if (choice.kind === 'text' && blocks.some((b) => b.kind === 'text' && b.h < MIN_TEXT_H - 1e-4)) {
+    throw new Error(`Text box below MIN_TEXT_H (${label})`);
+  }
+  // Every heading asked for is drawn, once, right above its block.
+  const cfg = normalizeChoice(choice);
+  const wanted =
+    cfg.kind === 'image'
+      ? [cfg.image.label, cfg.image.notes ? cfg.image.notesLabel : '']
+      : cfg.kind === 'text'
+        ? cfg.text.labels
+        : [...cfg.table.tables.map((t) => t.label), cfg.table.notesLabel];
+  const drawn = blocks.filter((b) => b.kind === 'label').map((b) => b.text);
+  if (JSON.stringify(drawn.toSorted()) !== JSON.stringify(wanted.filter(Boolean).toSorted())) {
+    throw new Error(`Headings (${label}): drew ${JSON.stringify(drawn)}, wanted ${JSON.stringify(wanted)}`);
+  }
+  for (const lb of blocks.filter((b) => b.kind === 'label')) {
+    const below = blocks.filter((b) => b.kind !== 'label' && b.y + b.h <= lb.y + 1e-4).sort((a, b) => b.y + b.h - (a.y + a.h))[0];
+    if (!below || lb.y - (below.y + below.h) > LABEL_H) throw new Error(`Heading not right above a block (${label}): ${lb.text}`);
+  }
   checked++;
 }
 
-for (let cols = 1; cols <= IMAGE_CMAX; cols++) {
-  for (let rows = 1; rows <= IMAGE_RMAX; rows++) {
-    for (const notes of [true, false]) {
-      const c = defaultChoice('image', 'Exercise 1');
-      c.image = { cols, rows, notes };
-      assertLayoutFits(c, `image ${cols}x${rows} notes=${notes}`);
+const LETTER = { width: 612, height: 792 };
+const A4_LANDSCAPE = { width: 841.89, height: 595.28 };
+const SMALL = { width: 482, height: 383 };
+const SIZES = [
+  ['A4', A4],
+  ['Letter', LETTER],
+  ['A4 landscape', A4_LANDSCAPE],
+  ['482x383', SMALL],
+];
+const LONG = 'Exercise 3 › 3.1 Measurements of the long heading ' + 'word '.repeat(12);
+
+for (const [name, size] of SIZES) {
+  for (const exercise of ['Exercise 1', LONG]) {
+    for (const withLabels of [false, true]) {
+      const tag = `${name} ${exercise.length} labels=${withLabels}`;
+      // Images: every grid the composer offers on this page.
+      for (const notes of [true, false]) {
+        const image = { cols: 1, rows: 1, notes, label: withLabels ? 'Oscilloscope traces' : '', notesLabel: withLabels ? NOTES_LABEL : '' };
+        const probe = defaultChoice('image', exercise);
+        const maxR = maxImageRows({ ...pageOpts(probe, size), ...image });
+        if (maxR < 1 || maxR > IMAGE_RMAX) throw new Error(`Bad maxImageRows ${maxR} (${tag})`);
+        for (let cols = 1; cols <= IMAGE_CMAX; cols++) {
+          for (let rows = 1; rows <= maxR; rows++) {
+            const c = defaultChoice('image', exercise);
+            c.image = { ...image, cols, rows };
+            assertLayoutFits(c, `image ${cols}x${rows} notes=${notes} ${tag}`, size);
+          }
+        }
+      }
+      // Text: every box count the composer offers.
+      const labels = withLabels ? ['Observations', 'Conclusion', 'Questions'] : [];
+      const tProbe = defaultChoice('text', exercise);
+      const maxN = maxTextCount(pageOpts(tProbe, size), labels);
+      for (let count = 1; count <= maxN; count++) {
+        const c = defaultChoice('text', exercise);
+        c.text = { count, labels };
+        assertLayoutFits(c, `text ${count} ${tag}`, size);
+      }
+      // Tables: one table at 1, half and the most rows that fit; then fill up with more tables.
+      for (let cols = TABLE_CMIN; cols <= TABLE_CMAX; cols++) {
+        for (const largeRows of [false, true]) {
+          const make = (rows) => {
+            const t = defaultTable(rows, cols, '0');
+            t.largeRows = largeRows;
+            t.headers[0] = 'Measured Voltage Across Resistor (mV)';
+            if (cols > 1) t.labels[0][1] = 'Short';
+            if (withLabels) t.label = 'Samples';
+            const c = defaultChoice('table', exercise);
+            c.table = { tables: [t], cur: 0, notesLabel: withLabels ? 'Notes' : '' };
+            return c;
+          };
+          const one = make(1);
+          const maxR = maxRowsForTable(one.table.tables, 0, pageOpts(one, size));
+          if (maxR < 1) throw new Error(`Expected >=1 row for ${cols} cols large=${largeRows} (${tag})`);
+          for (const rows of new Set([1, Math.max(1, Math.floor(maxR / 2)), maxR])) {
+            assertLayoutFits(make(rows), `table1 c=${cols} r=${rows} large=${largeRows} ${tag}`, size);
+          }
+          // One row more than the limit no longer leaves a full notes box. (A long
+          // heading wraps less as tables grow, so only a one-line heading is exact.)
+          let over = exercise === LONG;
+          try {
+            assertLayoutFits(make(maxR + 1), 'over', size);
+          } catch {
+            over = true;
+          }
+          if (!over) throw new Error(`maxRowsForTable is not the limit (c=${cols} large=${largeRows} ${tag})`);
+        }
+      }
+      const tables = [];
+      while (true) {
+        const c = defaultChoice('table', exercise);
+        c.table = { tables: [...tables], cur: 0, notesLabel: withLabels ? 'Notes' : '' };
+        if (tables.length && !canAddTable(tables, pageOpts(c, size))) break;
+        if (tables.length >= 3) throw new Error(`canAddTable let a 4th table in (${tag})`);
+        const t = defaultTable(1, 3, nextTableId(tables));
+        if (withLabels) t.label = `Table ${tables.length + 1}`;
+        tables.push(t);
+        c.table.tables = tables;
+        t.rows = Math.max(1, Math.min(3, maxRowsForTable(tables, tables.length - 1, pageOpts(c, size))));
+        assertLayoutFits(c, `${tables.length} tables ${tag}`, size);
+      }
     }
   }
 }
 
-for (let count = 1; count <= TEXT_MAX; count++) {
-  const c = defaultChoice('text', 'Exercise 2 › 2.1 Long heading ' + 'word '.repeat(20));
-  c.text = { count };
-  assertLayoutFits(c, `text ${count}`);
+// The page size is the document's when sane, else A4.
+for (const [w, h, ok] of [
+  [612, 792, true],
+  [842, 595, true],
+  [482, 383, true],
+  [100, 800, false],
+  [Number.NaN, 800, false],
+  [undefined, undefined, false],
+  [20000, 800, false],
+]) {
+  const got = pageSize(w, h);
+  const want = ok ? { width: w, height: h } : A4;
+  if (got.width !== want.width || got.height !== want.height) throw new Error(`pageSize(${w}, ${h}) = ${JSON.stringify(got)}`);
 }
 
-for (let cols = TABLE_CMIN; cols <= TABLE_CMAX; cols++) {
-  for (const largeRows of [false, true]) {
-    const t = defaultTable(1, cols, '0');
-    t.largeRows = largeRows;
-    t.headers[0] = 'Measured Voltage Across Resistor (mV)';
-    if (cols > 1) t.labels[0][1] = 'Short';
-    const maxR = maxRowsForTable([t], 0, { headingLines: 2 });
-    if (maxR < 1) throw new Error(`Expected >=1 row for ${cols} cols large=${largeRows}`);
-    for (const rows of [1, Math.max(1, Math.floor(maxR / 2)), maxR]) {
-      const sized = defaultTable(rows, cols, '0');
-      sized.largeRows = largeRows;
-      sized.headers = [...t.headers];
-      sized.labels[0] = [...t.labels[0]];
-      const c = defaultChoice('table', 'Exercise 3 › 3.1 Measurements');
-      c.table = { tables: [sized], cur: 0 };
-      assertLayoutFits(c, `table1 c=${cols} r=${rows} large=${largeRows}`);
-    }
-  }
-}
+// A heading typed with line breaks or spaces is one clean line; an image's notes
+// heading defaults to "Notes:" and an empty one stays empty.
+const lab = normalizeChoice({ kind: 'image', image: { label: '  Two\n lines  ' } });
+if (lab.image.label !== 'Two lines' || lab.image.notesLabel !== NOTES_LABEL) throw new Error(`Bad heading clean-up: ${JSON.stringify(lab.image)}`);
+if (normalizeChoice({ kind: 'image', image: { notesLabel: '' } }).image.notesLabel !== '') throw new Error('Empty notes heading not kept');
 
 // Multi-table combinations and incremental addition up to capacity.
 const tA = defaultTable(5, 3, '0');
@@ -191,7 +295,7 @@ def test_layout_engine_bounds_and_overlaps() -> None:
     )
     assert proc.returncode == 0, f"stdout: {proc.stdout}\nstderr: {proc.stderr}"
     data = json.loads(proc.stdout.strip())
-    assert data["checked"] >= 60
+    assert data["checked"] >= 1000
 
 
 PAGE_FORMAT_CHECK = r"""
@@ -287,6 +391,26 @@ if (!r1.editable || r1.version !== 1 || r1.initial.kind !== 'table') throw new E
 if (r1.initial.table.tables[0].labels[0][0] !== 'Run 1') throw new Error('v1 rowLabel did not map to col 0');
 if (r1.oldValues.get(cellKey('0', '0', '1')) !== '12 mA') throw new Error('v1 body cell mismatch');
 if (r1.oldValues.get('notes') !== 'Measured at 25C') throw new Error('v1 notes mismatch');
+// 1.1.4 headings come along: the table had none, its notes box was "Notes".
+if (r1.initial.table.tables[0].label !== '' || r1.initial.table.notesLabel !== 'Notes') {
+  throw new Error(`v1 table headings lost: ${JSON.stringify([r1.initial.table.tables[0].label, r1.initial.table.notesLabel])}`);
+}
+const r1img = readPageData(
+  { added: true, kind: 'image', id: 'pv1i', layout: { blocks: [{ type: 'image', cols: 2, rows: 1, label: 'Traces' }, { type: 'text', label: 'Notes' }] } },
+  new Map(),
+  [],
+  {},
+);
+if (r1img.initial.image.label !== 'Traces' || r1img.initial.image.notesLabel !== 'Notes' || !r1img.initial.image.notes) {
+  throw new Error(`v1 image headings lost: ${JSON.stringify(r1img.initial.image)}`);
+}
+const r1txt = readPageData(
+  { added: true, kind: 'text', id: 'pv1x', layout: { blocks: [{ type: 'text', label: 'Observations' }, { type: 'text' }] } },
+  new Map(),
+  [],
+  {},
+);
+if (JSON.stringify(r1txt.initial.text.labels) !== '["Observations",""]') throw new Error(`v1 text headings lost: ${JSON.stringify(r1txt.initial.text)}`);
 
 for (const [label, blocks] of [
   ['mixed', [{ type: 'image', cols: 1, rows: 1 }, { type: 'table', cols: 3, rows: 2, numbered: false }]],

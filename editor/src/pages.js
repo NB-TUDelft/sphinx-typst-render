@@ -6,7 +6,7 @@ import { autosaveNow } from './autosave.js';
 import { config } from './config.js';
 import { askConfirm } from './dialogs.js';
 import { documentBytes, dropPageField, exerciseForPage, finishEditing, markAdded, reopen, stampImage, transform, whenIdle } from './document.js';
-import { A4, cellKey, headerKey, layoutPage, MARGIN, maxHeadingLines, normalizeChoice } from './layout.js';
+import { cellKey, headerKey, layoutPage, MARGIN, maxHeadingLines, normalizeChoice, pageSize } from './layout.js';
 import { lossMessage, pageEditability, readPageData } from './page_format.js';
 import { app, GENERAL, state } from './state.js';
 import { createFontResolver, drawRuns, fitSize, MIN_PT, PAD, wrapLines } from './text.js';
@@ -194,18 +194,34 @@ function copyLooseAnnotations(pl, oldPage, newPage) {
   }
 }
 
+// The block headings a page draws ("Samples", "Notes:"), all in bold.
+function blockLabels(cfg) {
+  if (cfg.kind === 'image') return [cfg.image.label, cfg.image.notes ? cfg.image.notesLabel : ''];
+  if (cfg.kind === 'text') return cfg.text.labels;
+  return [...cfg.table.tables.map((t) => t.label), cfg.table.notesLabel];
+}
+
 async function prepareFonts(pl, cfg, title) {
   const resolver = createFontResolver(pl);
   const boldChain = resolver.chain('bold');
   const regChain = resolver.chain('regular');
   const serifChain = resolver.chain('serifBold');
-  await Promise.all([boldChain.ensureFor(`${title} Notes:`), regChain.ensureFor('Added page')]);
+  await Promise.all([boldChain.ensureFor(`${title} ${blockLabels(cfg).join(' ')}`), regChain.ensureFor('Added page')]);
   if (cfg.kind === 'table') {
     const headers = cfg.table.tables.flatMap((t) => t.headers).join(' ');
     const labels = cfg.table.tables.flatMap((t) => t.labels.flat()).join(' ');
     await Promise.all([serifChain.ensureFor(headers), regChain.ensureFor(labels)]);
   }
   return { boldChain, regChain, serifChain };
+}
+
+// One line of text cut to the width with an ellipsis when it is too long.
+function fitOneLine(chain, text, size, availW) {
+  const single = text.replaceAll('\n', ' ');
+  if (chain.widthOfTextAtSize(single, size) <= availW) return single;
+  const chars = [...single];
+  while (chars.length > 1 && chain.widthOfTextAtSize(`${chars.join('')}…`, size) > availW) chars.pop();
+  return `${chars.join('').trimEnd()}…`;
 }
 
 function drawTableBlock(pl, page, block, pageId, chains, oldValues, fields) {
@@ -235,13 +251,7 @@ function drawTableBlock(pl, page, block, pageId, chains, oldValues, fields) {
       if (multi) {
         lines = wrapLines(clean, chain, size, availW).slice(0, 2);
       } else {
-        let single = clean.replaceAll('\n', ' ');
-        if (chain.widthOfTextAtSize(single, size) > availW) {
-          let chars = [...single];
-          while (chars.length > 1 && chain.widthOfTextAtSize(`${chars.join('')}…`, size) > availW) chars.pop();
-          single = `${chars.join('').trimEnd()}…`;
-        }
-        lines = [single];
+        lines = [fitOneLine(chain, clean, size, availW)];
       }
       const startY = multi && lines.length > 1 ? cell.y + cell.h - 4 - size * 0.85 : cell.y + (cell.h - size * 0.72) / 2;
       lines.forEach((ln, li) => {
@@ -279,7 +289,7 @@ async function renderPageContent(pl, page, rawChoice, pageId, { pageIndex, oldVa
   const cleanTitle = chains.boldChain.sanitize(kindTitle);
   let headingLines = wrapLines(cleanTitle, chains.boldChain, 12, W - 2 * MARGIN);
   if (cfg.kind === 'table') {
-    const maxHead = maxHeadingLines(cfg.table.tables, { width: W, height: H, margin: MARGIN });
+    const maxHead = maxHeadingLines(cfg.table.tables, { width: W, height: H, margin: MARGIN, notesLabel: cfg.table.notesLabel });
     if (headingLines.length > maxHead) {
       headingLines = headingLines.slice(0, maxHead);
       headingLines[maxHead - 1] = `${[...headingLines[maxHead - 1]].slice(0, -1).join('')}…`;
@@ -306,7 +316,8 @@ async function renderPageContent(pl, page, rawChoice, pageId, { pageIndex, oldVa
         if (oldImg) await stampImage(pl, page, slot, oldImg, pageIndex);
       }
     } else if (b.kind === 'label') {
-      drawRuns(page, chains.boldChain, b.text, { x: b.x, y: b.y, size: b.size });
+      const text = fitOneLine(chains.boldChain, chains.boldChain.sanitize(b.text), b.size, b.w);
+      drawRuns(page, chains.boldChain, text, { x: b.x, y: b.y, size: b.size });
     } else if (b.kind === 'text') {
       let fname;
       let lkey;
@@ -334,12 +345,22 @@ async function renderPageContent(pl, page, rawChoice, pageId, { pageIndex, oldVa
   markAdded(page, cfg.kind, cfg.exercise, pageId, { ...cfg, fields, ...(slots ? { slots } : {}) });
 }
 
-async function insertPage(choice) {
+// The size of the document's first page, as pdf.js has it (A4 if unknown).
+async function documentPageSize() {
+  try {
+    const [x0, y0, x1, y1] = (await app().pdfDocument.getPage(1)).view;
+    return pageSize(x1 - x0, y1 - y0);
+  } catch {
+    return pageSize();
+  }
+}
+
+async function insertPage(choice, size) {
   const cfg = normalizeChoice(choice);
   const at = app().pagesCount;
   const pageId = newPageId();
   await transform(async (pl) => {
-    const page = pl.insertPage(at, [A4.width, A4.height]);
+    const page = pl.insertPage(at, [size.width, size.height]);
     await renderPageContent(pl, page, cfg, pageId, { pageIndex: at });
   }, at + 1);
 }
@@ -350,15 +371,17 @@ export async function addPage() {
   if (state.busy || modalBusy || document.querySelector('.lb-modal')) return;
   modalBusy = true;
   let choice = null;
+  let size = null;
   try {
     const a = app();
     const preselect = exerciseForPage(a.pdfViewer.currentPageNumber - 1);
-    choice = await askAddPage({ preselect });
+    size = await documentPageSize();
+    choice = await askAddPage({ preselect, pageSize: size });
   } finally {
     modalBusy = false;
   }
   if (!choice) return;
-  await insertPage(choice);
+  await insertPage(choice, size);
 }
 
 export async function editCurrentPage() {
@@ -381,9 +404,12 @@ export async function editCurrentPage() {
     finishEditing(true);
     beforeBytes = await documentBytes(a.pdfDocument);
     let data;
+    let size;
     {
       const probePl = await PDFDocument.load(beforeBytes, { updateMetadata: false });
       data = inspectPageData(probePl, pageIndex, info);
+      const { width, height } = probePl.getPage(pageIndex).getSize();
+      size = pageSize(width, height);
     }
     if (!data.editable) {
       toast(data.reason, 6000);
@@ -394,6 +420,7 @@ export async function editCurrentPage() {
       preselect: initial.exercise,
       initial,
       pageNumber: n,
+      pageSize: size,
       checkLoss: (candidate) => lossMessage(oldValues, filledSlots, candidate),
     });
   } finally {
@@ -405,7 +432,10 @@ export async function editCurrentPage() {
     const oldPage = pl.getPage(pageIndex);
     const liveData = inspectPageData(pl, pageIndex, info);
     const oldSlotImages = extractSlotImages(pl, oldPage, liveData.slotMap);
-    const newPage = pl.insertPage(pageIndex, [A4.width, A4.height]);
+    // The edited page keeps its own size.
+    const { width, height } = oldPage.getSize();
+    const size = pageSize(width, height);
+    const newPage = pl.insertPage(pageIndex, [size.width, size.height]);
     copyLooseAnnotations(pl, oldPage, newPage);
     clearPageAssets(pl, oldPage, info);
 

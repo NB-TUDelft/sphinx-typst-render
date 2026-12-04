@@ -3,7 +3,8 @@ summary: >-
   Record (`2026-12-04`): unified "Add page" & "Edit page" composer (Image,
   Text, Table), lazy Noto Sans font fallback (`7.46 MB` bundle without CJK),
   1-/2-line `DoNotScroll` auto-stop, and versioned `v: 2` `LogbookPageLayout`
-  with `v: 0`/`v: 1` readers and `tests/fixtures/` round-trip tests.
+  with `v: 0`/`v: 1` readers and `tests/fixtures/` round-trip tests. Added
+  pages take the document's page size and keep `1.1.4`'s block headings.
 ---
 
 # Unified Add/Edit page, Noto Sans fallback, and versioned page layout (`2026-12-04`)
@@ -17,12 +18,24 @@ atomic in-place page editing with 30 s Undo, and a durable versioned
 **What changed:**
 
 - `editor/src/layout.js` & `editor/src/add_page.js`:
-  - Pure A4 layout engine for Image (`1×1`–`3×6` + optional Notes), Text
+  - Pure layout engine, in PDF points, for Image (`1×1`–`3×6` + optional Notes), Text
     (`1`–`3` boxes), and Table (`1`–`3` tables of `2`–`6` columns, optional
     2-line `largeRows`, proportional column widths from typed headings/labels,
     + trailing notes box), plus a "Check your table page" confirmation step.
   - Permanent monotonic table `id`, `colIds`, and `rowIds` so cell bindings
     survive future edits.
+  - Page size from the document (`pageSize()`: page 1 for Add, the page
+    itself for Edit, A4 when a side is outside `300`–`3000` pt). Limits follow
+    the page: image rows stop where a slot would drop under `MIN_IMG_H`
+    (`maxImageRows`), text boxes where one would drop under `MIN_TEXT_H`
+    (`maxTextCount`), table rows and tables where the notes box would
+    (`maxRowsForTable`, `canAddTable`); `fitToPage()` trims a choice when the
+    exercise heading or a page switch takes room. The preview scales with the
+    page through `--lb-ap-k`.
+  - Optional one-line block headings, as `1.1.4` had: above the images and
+    their notes, each text box, each table and the table page's notes box
+    (`Notes:` by default). They are drawn as `label` blocks (9 pt bold,
+    ellipsis when too wide) and `1.1.4` pages bring theirs into Edit.
 - `editor/src/page_format.js`, `editor/src/document.js`, `editor/src/pages.js`,
   `editor/src/toolbar.js`:
   - Writes `v: 2` `LogbookPageLayout` with explicit `fields` (`logicalKey ->
@@ -44,7 +57,9 @@ atomic in-place page editing with 30 s Undo, and a durable versioned
   `tools/editor_test.py`, and `docs/kb/020-rules/040-page-layout-format-contract.md`:
   - Node layout & codec tests, real per-release fixture PDFs (`v1.1.3` `v0`,
     `v1.1.4` `v1`, `v1.1.5` `v2`), browser checks `17a`, `22`–`26`, `43`–`48`,
-    `49h`, and `50a`–`50c`.
+    `49h`, and `50a`–`50c`. The layout sweep covers A4, Letter, landscape A4
+    and the `170 × 135 mm` test sheet, with and without headings, and checks
+    that each limit is the real one.
 
 **Review & split notes.** Originally prepared on #16 and split after review
 into PR #17 (reverts of `e5e88ec`/`b2b2762`), PR #18 (simplified `reload.js`),

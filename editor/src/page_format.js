@@ -61,6 +61,9 @@ function copyIfPresent(oldValues, fieldValues, logicalKey, fieldName) {
   if (fieldValues.has(fieldName)) oldValues.set(logicalKey, fieldValues.get(fieldName));
 }
 
+// A 1.1.4 block's optional heading; a block without one keeps none.
+const v1Label = (b) => (typeof b?.label === 'string' ? b.label : '');
+
 // v1: 1.1.4 K's composer ({ blocks: [...] }). Reads 1-based field names into v2 logical keys.
 function readV1(info, fieldValues, pageSlots, imagesMap, generalExercise) {
   const ed = pageEditability(info);
@@ -98,9 +101,10 @@ function readV1(info, fieldValues, pageSlots, imagesMap, generalExercise) {
               copyIfPresent(oldValues, fieldValues, cellKey(String(idx), rowIds[r], colIds[c]), `added_tbl_${pid}_t${tNum}_r${r + 1}c${c + 1}`);
             }
           }
-          return { id: String(idx), cols, rows, colIds, rowIds, largeRows: Boolean(b.largeRows), headers, labels };
+          return { id: String(idx), cols, rows, colIds, rowIds, largeRows: Boolean(b.largeRows), headers, labels, label: v1Label(b) };
         }),
         cur: 0,
+        notesLabel: v1Label(texts[0]),
       },
     });
     if (texts.length === 1) copyIfPresent(oldValues, fieldValues, 'notes', `added_text_${pid}`);
@@ -108,7 +112,7 @@ function readV1(info, fieldValues, pageSlots, imagesMap, generalExercise) {
     const img = images[0];
     const cols = Math.max(1, Number(img.cols) || 1);
     const rows = Math.max(1, Number(img.rows) || 1);
-    initial = normalizeChoice({ kind: 'image', exercise, image: { cols, rows, notes: texts.length === 1 } });
+    initial = normalizeChoice({ kind: 'image', exercise, image: { cols, rows, notes: texts.length === 1, label: v1Label(img), notesLabel: v1Label(texts[0]) } });
     for (const s of pageSlots) {
       const m = /_r(\d+)c(\d+)$/.exec(s.name);
       if (m) slotMap.set(`${Number(m[1]) - 1},${Number(m[2]) - 1}`, s.name);
@@ -120,7 +124,7 @@ function readV1(info, fieldValues, pageSlots, imagesMap, generalExercise) {
     }
     if (texts.length === 1) copyIfPresent(oldValues, fieldValues, 'notes', `added_text_${pid}`);
   } else {
-    initial = normalizeChoice({ kind: 'text', exercise, text: { count: texts.length } });
+    initial = normalizeChoice({ kind: 'text', exercise, text: { count: texts.length, labels: texts.map(v1Label) } });
     if (texts.length === 1) {
       copyIfPresent(oldValues, fieldValues, 'text:0', `added_text_${pid}`);
     } else {
