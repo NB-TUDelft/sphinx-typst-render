@@ -683,6 +683,34 @@ body:not(.lb-annotating) .lb-slot.lb-filled .lb-slot-bar:has(:focus-visible) {
 	max-width: calc(100vw - 32px);
 	box-shadow: 0 10px 30px oklch(20.99% 0.0341 263.4 / 0.3);
 }
+/* Quiet second-tab note: a tiny muted pill, far less prominent than a toast.
+ * It never intercepts clicks (pointer-events: none), so clicking anywhere
+ * still claims autosave ownership for this tab. */
+.lb-tab-note {
+	position: fixed;
+	bottom: 24px;
+	left: 50%;
+	transform: translateX(-50%);
+	background: oklch(100% 0 none / 0.94);
+	color: var(--lb-muted);
+	border: 1px solid oklch(86.84% 0.0123 259.8);
+	padding: 4px 12px;
+	border-radius: 999px;
+	font: 500 11px / 1.5 var(--lb-font);
+	z-index: 90000;
+	max-width: calc(100vw - 32px);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	pointer-events: none;
+	box-shadow: 0 2px 10px oklch(20.99% 0.0341 263.4 / 0.12);
+	animation: lb-tab-note-in 0.18s ease-out;
+}
+@keyframes lb-tab-note-in {
+	from {
+		opacity: 0;
+	}
+}
 
 .lb-modal-backdrop {
 	position: fixed;
@@ -2081,6 +2109,7 @@ body.lb-side-open #lbSide {
 	.lb-restore,
 	.lb-undo,
 	.lb-toast,
+	.lb-tab-note,
 	.lb-hint,
 	.lb-mirror {
 		display: none !important;

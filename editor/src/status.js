@@ -29,6 +29,35 @@ export function ensureSaveBadge(text, tone = '') {
   setSaveBadge(text, tone);
 }
 
+// Quiet second-tab note: a tiny muted pill, not a toast. Shown once when this
+// tab steps down because the same document opened elsewhere; hidden the moment
+// this tab claims ownership (or after a few seconds). Later handoffs between
+// already-open tabs stay completely silent and never show it.
+let tabNoteEl = null;
+let tabNoteTimer = null;
+
+export function showTabNote(text) {
+  hideTabNote();
+  if (typeof document === 'undefined') return;
+  tabNoteEl = document.createElement('div');
+  tabNoteEl.className = 'lb-tab-note';
+  tabNoteEl.setAttribute('role', 'status');
+  tabNoteEl.textContent = text;
+  document.body.append(tabNoteEl);
+  tabNoteTimer = setTimeout(hideTabNote, 6000);
+}
+
+export function hideTabNote() {
+  if (tabNoteTimer !== null) {
+    clearTimeout(tabNoteTimer);
+    tabNoteTimer = null;
+  }
+  if (tabNoteEl) {
+    tabNoteEl.remove();
+    tabNoteEl = null;
+  }
+}
+
 // The full text is always the tooltip; when the bar collapses the badge to a
 // single dot (font-size: 0), it also becomes the spoken label.
 function syncBadgeA11y() {

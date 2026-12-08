@@ -19,7 +19,7 @@
  * page-dictionary flag), so a saved copy can be reopened and edited later.
  */
 
-import { adoptNewerSave, autosaveNow, offerRestore } from './autosave.js';
+import { adoptNewerSave, autosaveNow, offerRestore, restoreActiveSaveBadge } from './autosave.js';
 import { config } from './config.js';
 import { analyse, unparked } from './document.js';
 import { exportPdf, flattenedBytes } from './export.js';
@@ -30,7 +30,7 @@ import { checkForUpdate, isUpdateReload, reconcileUpdate, returnToPlace, trackPl
 import { fillSidebar, markCurrent } from './sidebar.js';
 import { decoratePage } from './slots.js';
 import { AUTOSAVE_MS, app, state } from './state.js';
-import { setSaveBadge, showOtherTabBadge } from './status.js';
+import { hideTabNote, setSaveBadge, showOtherTabBadge, showTabNote } from './status.js';
 import { buildBar, syncMode, syncPage, syncTitle, syncZoom, updatePageButtons } from './toolbar.js';
 import { toast } from './util.js';
 
@@ -42,7 +42,8 @@ watchForUpdates();
 // Tell other tabs which document is open here; the later tab turns its autosave off.
 // A background tab that is focused or clicked takes ownership back silently: the
 // owning tab flushes to IndexedDB and steps down, and this tab opens the newer
-// save only when there is one. No toast either way.
+// save only when there is one. No toast either way: the stepped-down tab only
+// shows one quiet pill note, and later handoffs stay completely silent.
 const channel = 'BroadcastChannel' in globalThis ? new BroadcastChannel(config.storage) : null;
 if (channel)
   channel.onmessage = ({ data }) => {
@@ -51,7 +52,7 @@ if (channel)
     if (data.type === 'taken' && !state.otherTab) {
       state.otherTab = true;
       showOtherTabBadge();
-      toast(`This ${config.noun} is open in another tab too. Autosave is off here, so please work in one tab.`, 9000);
+      showTabNote('Open in another tab — click anywhere to switch autosave here');
     }
     if (data.type === 'claim' && !state.otherTab) {
       // Another tab was focused or clicked: flush our work, then step down silently.
@@ -69,10 +70,11 @@ if (channel)
       void (async () => {
         const id = state.saveKey;
         claiming = false;
+        hideTabNote();
         await adoptNewerSave();
         if (!state.saveKey || state.saveKey !== id) return;
         state.otherTab = false;
-        setSaveBadge('Autosave on', 'ok');
+        restoreActiveSaveBadge();
       })();
     }
   };
@@ -84,14 +86,16 @@ function claimOwnership() {
   claiming = true;
   const id = state.saveKey;
   channel.postMessage({ type: 'claim', id });
+  hideTabNote(); // claiming dismisses the quiet note at once; the handoff itself stays silent
   setTimeout(() => {
     claiming = false;
     // No owner answered (e.g. two tabs opened at once, so nobody owns it):
     // take ownership silently instead of staying paused until a reload.
     if (state.otherTab && state.saveKey === id) {
       state.otherTab = false;
+      hideTabNote();
       void adoptNewerSave().finally(() => {
-        if (state.saveKey === id && !state.otherTab) setSaveBadge('Autosave on', 'ok');
+        if (state.saveKey === id && !state.otherTab) restoreActiveSaveBadge();
       });
     }
   }, 2000);
@@ -115,6 +119,7 @@ async function onDocumentLoaded() {
     state.opCount = 0;
     state.lastHash = null;
     state.otherTab = false;
+    hideTabNote();
     state.ready = false;
   }
   const doc = a.pdfDocument;

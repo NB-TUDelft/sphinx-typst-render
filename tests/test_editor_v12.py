@@ -145,6 +145,53 @@ assert(!('aria-label' in attrs), 'expanded badge has no aria-label');
 console.log(JSON.stringify({ ok: true }));
 """
 
+TAB_NOTE_CHECK = r"""
+import { hideTabNote, showTabNote } from __MODULE_URL__;
+
+const assert = (cond, msg) => { if (!cond) throw new Error(msg); };
+let appended = [];
+let removed = 0;
+const timers = [];
+globalThis.setTimeout = (fn, ms) => { timers.push({ fn, ms }); return timers.length; };
+globalThis.clearTimeout = (id) => { timers.splice(id - 1, 1); };
+globalThis.document = {
+  body: { append: (el) => { appended.push(el); } },
+  createElement: (tag) => ({
+    tag,
+    className: '',
+    textContent: '',
+    attrs: {},
+    setAttribute(k, v) { this.attrs[k] = v; },
+    remove() { removed += 1; },
+  }),
+};
+
+showTabNote('Open in another tab — click anywhere to switch autosave here');
+assert(appended.length === 1, 'note appended once');
+const note = appended[0];
+assert(note.className === 'lb-tab-note', 'quiet pill class, not a toast');
+assert(note.attrs.role === 'status', 'live-region role');
+assert(note.textContent.startsWith('Open in another tab'), 'concise note text');
+assert(timers.length === 1 && timers[0].ms <= 9000, 'auto-dismiss fires within seconds');
+
+// Re-showing replaces the note instead of stacking.
+showTabNote('Open in another tab — click anywhere to switch autosave here');
+assert(appended.length === 2 && removed === 1, 're-show replaces the note');
+
+// Expiry dismisses the note.
+timers.at(-1).fn();
+assert(removed === 2, 'timer expiry removes the note');
+
+// Claiming ownership hides the note at once, and hiding is idempotent.
+showTabNote('x');
+hideTabNote();
+assert(removed === 3, 'hide removes the note');
+hideTabNote();
+assert(removed === 3, 'hide is idempotent');
+
+console.log(JSON.stringify({ ok: true }));
+"""
+
 
 MODULE_URL = "__MODULE_URL__"
 
@@ -171,6 +218,10 @@ def test_status_badge_text_and_a11y() -> None:
     _run_node(STATUS_CHECK, STATUS_JS)
 
 
+def test_tab_note_show_hide_and_expiry() -> None:
+    _run_node(TAB_NOTE_CHECK, STATUS_JS)
+
+
 def test_addpage_draft_store_wiring() -> None:
     src = (SRC / "addpage.js").read_text(encoding="utf-8")
     assert "const addDrafts = new Map()" in src
@@ -183,13 +234,23 @@ def test_addpage_draft_store_wiring() -> None:
 def test_multitab_handoff_wiring() -> None:
     autosave = (SRC / "autosave.js").read_text(encoding="utf-8")
     main = (SRC / "main.js").read_text(encoding="utf-8")
+    status = (SRC / "status.js").read_text(encoding="utf-8")
+    css = (SRC / "editor.css").read_text(encoding="utf-8")
     assert "adoptNewerSave" in autosave and "adoptNewerSave" in main
+    assert "restoreActiveSaveBadge" in autosave and "restoreActiveSaveBadge" in main
     assert "lastWriteTime" in autosave and "lastWriteLength" in autosave
     assert "sameStampChanged" in autosave  # equal stamp + different bytes still adopts
     assert "showOtherTabBadge" in main
     for msg in ("'claim'", "'stepped-down'", "'release'"):
         assert msg in main, f"handoff message {msg} missing"
     assert "pagehide" in main  # owner close releases ownership
+    # Second-tab notice is a quiet pill, never a toast: shown once on 'taken',
+    # hidden the moment this tab claims ownership; later handoffs stay silent.
+    assert "showTabNote" in main and "showTabNote" in status
+    assert "hideTabNote" in main and "hideTabNote" in status
+    assert "Open in another tab" in main
+    assert "Click anywhere to switch autosave to this tab." not in main
+    assert ".lb-tab-note" in css and "pointer-events: none" in css
 
 
 def test_composer_guards_and_css() -> None:

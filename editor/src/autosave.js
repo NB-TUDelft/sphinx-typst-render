@@ -15,6 +15,12 @@ import { $, nowIso, toast } from './util.js';
 let lastWriteTime = null;
 let lastWriteLength = 0;
 
+const savedAtLabel = (stamp) => `Saved in this browser ${new Date(stamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+
+export function restoreActiveSaveBadge() {
+  setSaveBadge(lastWriteTime ? savedAtLabel(lastWriteTime) : 'Autosave on', 'ok');
+}
+
 // Whether this browser's save holds the open document as it is now. A
 // document with no save key, or autosave off, is never saved.
 export function workIsSaved() {
@@ -42,7 +48,7 @@ export async function autosaveNow(fromTransform = false, { force = false } = {})
     lastWriteTime = stamp;
     lastWriteLength = bytes.length;
     state.lastHash = hash;
-    setSaveBadge(`Saved in this browser ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`, 'ok');
+    setSaveBadge(savedAtLabel(stamp), 'ok');
   } catch (err) {
     state.lastHash = null;
     console.warn('[typst-editor] autosave failed', err);
