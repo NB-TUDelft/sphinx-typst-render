@@ -64,6 +64,7 @@ function syncBadgeA11y() {
   if (!badge) return;
   const text = badge.textContent || '';
   badge.title = text;
+  badge.dataset.tip = text;
   let collapsed = false;
   try {
     collapsed = globalThis.getComputedStyle?.(badge).fontSize === '0px';

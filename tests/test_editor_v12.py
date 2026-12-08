@@ -24,12 +24,14 @@ const listeners = {};
 const cls = new Set();
 function makeStage() {
   return {
+    isConnected: true,
     scrollLeft: 0,
     scrollTop: 0,
     scrollWidth: 1000,
     scrollHeight: 800,
     clientWidth: 500,
     clientHeight: 400,
+    contains: () => false,
     classList: {
       toggle: (c, on) => { on ? cls.add(c) : cls.delete(c); },
       add: (c) => cls.add(c),
@@ -39,7 +41,12 @@ function makeStage() {
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 500, height: 400 }),
   };
 }
-const contentEl = { style: {} };
+const cssVars = {};
+const contentEl = {
+  style: {
+    setProperty: (k, v) => { cssVars[k] = v; },
+  },
+};
 const assert = (cond, msg) => { if (!cond) throw new Error(msg); };
 
 // Clamp + step rounding: zoom math in apply().
@@ -48,10 +55,11 @@ let pz = createPanZoom({ stageEl, contentEl, min: 1, max: 3, step: 0.25 });
 assert(pz.zoom === 1, 'zoom starts at min');
 pz.setZoom(99);
 assert(pz.zoom === 3, `zoom clamps to max, got ${pz.zoom}`);
-assert(contentEl.style.width === '300%', `width tracks zoom, got ${contentEl.style.width}`);
+assert(cssVars['--pv-zoom'] === '3', `--pv-zoom tracks zoom, got ${cssVars['--pv-zoom']}`);
+assert(contentEl.style.width === '', `wrapper width stays clean, got ${contentEl.style.width}`);
 pz.setZoom(-5);
 assert(pz.zoom === 1, `zoom clamps to min, got ${pz.zoom}`);
-assert(contentEl.style.width === '', `width clears at min, got ${contentEl.style.width}`);
+assert(cssVars['--pv-zoom'] === '1', `--pv-zoom resets to 1, got ${cssVars['--pv-zoom']}`);
 pz.setZoom(1.13);
 assert(pz.zoom === 1.13, `two-decimal rounding, got ${pz.zoom}`);
 
@@ -96,6 +104,24 @@ assert(pz.zoom === before && !prevented, 'plain wheel leaves zoom alone');
 wheel({ ctrlKey: true, metaKey: false, clientX: 250, clientY: 200, deltaY: -100, preventDefault: () => { prevented = true; } });
 assert(pz.zoom > before && prevented, 'ctrl+wheel zooms in');
 
+// Ctrl/Cmd + '+' / '-' / '0' zooms preview when hovered without leaking to browser UI.
+const keyHandlers = [];
+globalThis.addEventListener = (t, fn) => { if (t === 'keydown') keyHandlers.push(fn); };
+globalThis.removeEventListener = () => {};
+stageEl = makeStage();
+pz = createPanZoom({ stageEl, contentEl, min: 1, max: 3, step: 0.25 });
+listeners['pointerenter'].at(-1)();
+let stopped = false;
+prevented = false;
+keyHandlers.at(-1)({ ctrlKey: true, metaKey: false, altKey: false, key: '+', code: 'Equal', preventDefault: () => { prevented = true; }, stopImmediatePropagation: () => { stopped = true; } });
+assert(pz.zoom === 1.25 && prevented && stopped, 'ctrl+ zooms in while hovered');
+keyHandlers.at(-1)({ ctrlKey: true, metaKey: false, altKey: false, key: '0', code: 'Digit0', preventDefault: () => {}, stopImmediatePropagation: () => {} });
+assert(pz.zoom === 1, 'ctrl+0 resets while hovered');
+listeners['pointerleave'].at(-1)();
+prevented = false;
+keyHandlers.at(-1)({ ctrlKey: true, metaKey: false, altKey: false, key: '+', code: 'Equal', preventDefault: () => { prevented = true; }, stopImmediatePropagation: () => {} });
+assert(pz.zoom === 1 && !prevented, 'ctrl+ ignored when not hovered or focused');
+
 console.log(JSON.stringify({ ok: true }));
 """
 
@@ -117,6 +143,7 @@ setSaveBadge('Autosave on', 'ok');
 assert(el.textContent === 'Autosave on', 'badge text set');
 assert(el.dataset.tone === 'ok', 'badge tone set');
 assert(el.title === 'Autosave on', 'title mirrors text');
+assert(el.dataset.tip === 'Autosave on', 'data-tip mirrors text for hover popover');
 
 // ensureSaveBadge never overwrites a claimed badge (warn / other-tab).
 setSaveBadge('Autosave off: your saved work could not be opened', 'warn');

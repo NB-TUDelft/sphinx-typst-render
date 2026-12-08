@@ -120,7 +120,7 @@ export function buildBar() {
   ui.del = btn('lbDeletePage', 'Delete this page', 'trash', deleteCurrentPage, { cls: 'lb-danger-ghost', text: 'Delete page' });
   const pages = $('div', { class: 'lb-group', role: 'group', 'aria-label': 'Add or edit pages' }, btn('lbAddPage', 'Add a page at the end', 'addPage', addPage, { text: 'Add page' }), ui.edit, ui.del);
 
-  const badge = $('span', { id: 'lbSaveBadge', class: 'lb-status', role: 'status' }, '');
+  const badge = $('span', { id: 'lbSaveBadge', class: 'lb-status', role: 'status', tabindex: '0' }, '');
   bindBadge(badge);
   ui.exportBtn = btn('lbExport', 'Export PDF to hand in', 'export', exportPdf, { cls: 'lb-export', text: 'Export PDF' });
   ui.menu = $('div', { class: 'lb-menu', role: 'menu', hidden: '' });
@@ -185,10 +185,10 @@ export function buildBar() {
     { cls: 'lb-privacy' },
   );
   shieldBtn.setAttribute('aria-haspopup', 'menu');
-  const right = $('div', { class: 'lb-right' }, badge, ui.exportBtn, $('div', { class: 'lb-menu-wrap' }, moreBtn, ui.menu), $('div', { class: 'lb-menu-wrap' }, shieldBtn, ui.pmenu));
+  const right = $('div', { class: 'lb-right' }, ui.exportBtn, $('div', { class: 'lb-menu-wrap' }, moreBtn, ui.menu), $('div', { class: 'lb-menu-wrap' }, shieldBtn, ui.pmenu));
 
   ui.sideBtn = btn('lbSidebar', 'Show or hide the page overview', 'pages', () => setSidebar(!side.open), { cls: 'lb-side-btn' });
-  const bar = $('header', { id: 'lbBar' }, $('div', { class: 'lb-row' }, ui.sideBtn, ui.title, nav, zoom, tools, pages, right));
+  const bar = $('header', { id: 'lbBar' }, $('div', { class: 'lb-row' }, ui.sideBtn, ui.title, nav, zoom, tools, pages, badge, right));
   document.body.prepend(bar);
   document.body.classList.add('lb-custom');
   // pdf.js lays out the pages below var(--toolbar-height): make that our bar's height.
