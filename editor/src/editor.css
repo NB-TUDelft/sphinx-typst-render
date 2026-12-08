@@ -941,16 +941,6 @@ body.lb-side-open #lbSide {
 }
 
 /* ----------------------------------------------------------- add/edit page */
-.lb-field {
-	display: flex;
-	flex-direction: column;
-	gap: 6px;
-	font-weight: 600;
-	font-size: 13px;
-}
-.lb-field + .lb-field {
-	margin-top: 14px;
-}
 .lb-modal:focus {
 	outline: none;
 }
@@ -1428,10 +1418,6 @@ body.lb-side-open #lbSide {
 .lb-text-input:disabled {
 	opacity: 0.5;
 }
-.lb-add-meta .lb-select,
-.lb-add-meta .lb-text-input {
-	height: 36px;
-}
 .lb-seg {
 	display: grid;
 	grid-template-columns: repeat(3, 1fr);
@@ -1546,12 +1532,6 @@ body.lb-side-open #lbSide {
 .lb-check-text span {
 	font: 400 11.5px / 1.3 var(--lb-font);
 	color: var(--lb-muted);
-}
-.lb-sub-hint {
-	margin: 0;
-	font: 400 11.5px / 1.4 var(--lb-font);
-	color: var(--lb-muted);
-	text-wrap: pretty;
 }
 /* Image grid picker: hover or tab to preview live on the page, click to choose. */
 .lb-grid-wrap {
