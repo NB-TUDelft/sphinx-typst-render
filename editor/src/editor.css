@@ -452,32 +452,6 @@ body.lb-busy #lbSaveBadge:not(:hover):not(:focus-visible)::after {
 	.lb-export .lb-tb-label {
 		display: inline;
 	}
-	.lb-status {
-		font-size: 0;
-		min-width: 24px;
-		min-height: 24px;
-		border-radius: 999px;
-	}
-	.lb-status::before {
-		margin-right: 0;
-	}
-	.lb-status[data-tip]:not([data-tip=""]):hover::after,
-	.lb-status[data-tip]:not([data-tip=""]):focus-visible::after {
-		content: attr(data-tip);
-		position: absolute;
-		top: calc(100% + 6px);
-		left: 50%;
-		transform: translateX(-50%);
-		padding: 5px 10px;
-		border-radius: 7px;
-		background: var(--lb-ink);
-		color: oklch(100% 0 none);
-		font: 500 12px / 1.3 var(--lb-font);
-		white-space: nowrap;
-		box-shadow: 0 6px 16px oklch(20.99% 0.0341 263.4 / 0.22);
-		pointer-events: none;
-		z-index: 9100;
-	}
 }
 /* Set by the bar itself when it would otherwise wrap (see buildBar). */
 #lbBar.lb-c1 .lb-tool .lb-tb-label {
