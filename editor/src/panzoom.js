@@ -17,20 +17,22 @@ export function createPanZoom({
 } = {}) {
   let zoom = min;
   let suppressClickUntil = 0;
+  let hovered = false;
   let outBtn = null;
   let resetBtn = null;
   let inBtn = null;
 
-  function syncWidth() {
-    // Clear any legacy transform so zoom is purely layout-driven (crisp text).
+  function syncScale() {
+    // Clear legacy transform/width so zoom scales .lb-page-preview via --pv-zoom
+    // (crisp vector text + true 2D overflow without drifting sideways).
     contentEl.style.transform = '';
-    if (zoom > min) contentEl.style.width = `${zoom * 100}%`;
-    else contentEl.style.width = '';
+    contentEl.style.width = '';
+    contentEl.style.setProperty('--pv-zoom', String(zoom));
   }
 
   function apply() {
     zoom = Math.max(min, Math.min(max, Math.round(zoom * 100) / 100));
-    syncWidth();
+    syncScale();
     const zoomed = zoom > min;
     stageEl.classList.toggle('lb-pv-zoomed', zoomed);
     if (resetBtn) {
@@ -131,6 +133,39 @@ export function createPanZoom({
     if (e.target.closest(ignoreSelector)) return;
     if (zoom > min) setZoom(min);
   });
+
+  // Track hover so Ctrl/Cmd + '+' / '-' / '0' zooms the preview itself instead
+  // of zooming the surrounding browser UI when hovering or focused on it.
+  stageEl.addEventListener('pointerenter', () => {
+    hovered = true;
+  });
+  stageEl.addEventListener('pointerleave', () => {
+    hovered = false;
+  });
+
+  const onKeyDown = (e) => {
+    if (!stageEl.isConnected) {
+      globalThis.removeEventListener?.('keydown', onKeyDown, true);
+      return;
+    }
+    if ((!e.ctrlKey && !e.metaKey) || e.altKey) return;
+    const focused = typeof document !== 'undefined' && document.activeElement && stageEl.contains(document.activeElement);
+    if (!hovered && !focused) return;
+    if (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setZoom(zoom + step);
+    } else if (e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setZoom(zoom - step);
+    } else if (e.key === '0' || e.code === 'Numpad0') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      reset();
+    }
+  };
+  globalThis.addEventListener?.('keydown', onKeyDown, true);
 
   function buildZoomBar({
     outId = 'lbPvZoomOut',
