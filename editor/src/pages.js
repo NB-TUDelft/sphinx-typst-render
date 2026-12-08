@@ -368,7 +368,7 @@ async function renderPageContent(pl, page, rawSpec, pageId, { pageIndex, oldValu
   const cleanTitle = chains.boldChain.sanitize(title);
   const cleanSub = chains.regChain.sanitize(subtitle);
   const headingLines = wrapLines(cleanTitle, chains.boldChain, 12, W - 2 * MARGIN);
-  const subLines = wrapLines(cleanSub, chains.regChain, 8, W - 2 * MARGIN);
+  const subLines = cleanSub ? wrapLines(cleanSub, chains.regChain, 8, W - 2 * MARGIN) : [];
   const lay = layoutPage(spec, { width: W, height: H }, headingLines.length, subLines.length);
 
   headingLines.forEach((ln, i) => {
@@ -411,11 +411,26 @@ async function renderPageContent(pl, page, rawSpec, pageId, { pageIndex, oldValu
   });
 }
 
-// The size of the document's first page, as pdf.js has it (A4 if unknown).
+// Majority page size (> 50% of document pages), else A4.
 async function documentPageSize() {
   try {
-    const [x0, y0, x1, y1] = (await app().pdfDocument.getPage(1)).view;
-    return pageSize(x1 - x0, y1 - y0);
+    const doc = app().pdfDocument;
+    const n = doc.numPages || 0;
+    if (!n) return pageSize();
+    const counts = new Map();
+    for (let i = 1; i <= n; i++) {
+      const [x0, y0, x1, y1] = (await doc.getPage(i)).view;
+      const s = pageSize(x1 - x0, y1 - y0);
+      const key = `${Math.round(s.width)}x${Math.round(s.height)}`;
+      const entry = counts.get(key);
+      if (entry) entry.count++;
+      else counts.set(key, { count: 1, size: s });
+    }
+    let best = null;
+    for (const entry of counts.values()) {
+      if (!best || entry.count > best.count) best = entry;
+    }
+    return best && best.count > n / 2 ? best.size : pageSize();
   } catch {
     return pageSize();
   }
