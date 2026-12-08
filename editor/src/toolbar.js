@@ -265,6 +265,7 @@ function setMode(mode) {
 }
 export function syncMode(mode) {
   ui.mode = mode;
+  document.body.classList.toggle('lb-annotating', mode > MODE.NONE);
   for (const [m, b] of Object.entries(ui.tools || {})) {
     const on = Number(m) === mode;
     b.classList.toggle('lb-on', on);

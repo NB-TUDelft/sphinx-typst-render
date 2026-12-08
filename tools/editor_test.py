@@ -508,6 +508,47 @@ def run_suite():
                     has_slot_image(pg, image_page_slots[0]),
                     "image appeared after pressing Insert image",
                 )
+                slot_box = pg.locator(f'.lb-slot[data-slot="{image_page_slots[0]}"]').bounding_box()
+                page_box = (
+                    pg.locator(f'.lb-slot[data-slot="{image_page_slots[0]}"]')
+                    .locator("xpath=ancestor::div[contains(@class,'page')]")
+                    .bounding_box()
+                )
+                assert slot_box and page_box
+                bar_style_js = """(name) => {
+                    const slot = document.querySelector(`.lb-slot[data-slot="${name}"]`);
+                    const bar = slot?.querySelector('.lb-slot-bar');
+                    const cs = bar ? getComputedStyle(bar) : null;
+                    return {
+                        hovered: !!slot?.classList.contains('lb-hover'),
+                        opacity: cs?.opacity,
+                        pointerEvents: cs?.pointerEvents,
+                        annotating: document.body.classList.contains('lb-annotating'),
+                    };
+                }"""
+                # Hover page margin (inside .page, outside the image slot) -> bar stays hidden
+                pg.mouse.move(page_box["x"] + 4, page_box["y"] + 4)
+                on_margin = pg.evaluate(bar_style_js, image_page_slots[0])
+                # Hover inside the filled image slot -> bar becomes interactive
+                pg.mouse.move(slot_box["x"] + slot_box["width"] / 2, slot_box["y"] + slot_box["height"] / 2)
+                on_slot = pg.evaluate(bar_style_js, image_page_slots[0])
+                # Switch to Draw tool while still over the image -> bar hides and blocks clicks
+                pg.click("#lbToolDraw")
+                pg.wait_for_selector("body.lb-annotating", state="attached", timeout=5000)
+                pg.wait_for_selector(
+                    f'.lb-slot.lb-filled[data-slot="{image_page_slots[0]}"]', state="attached", timeout=5000
+                )
+                pg.mouse.move(slot_box["x"] + slot_box["width"] / 2, slot_box["y"] + slot_box["height"] / 2)
+                in_draw = pg.evaluate(bar_style_js, image_page_slots[0])
+                pg.click("#lbToolSelect")
+                pg.wait_for_selector("body:not(.lb-annotating)", state="attached", timeout=5000)
+                record(
+                    "18b_filled_slot_bar_follows_image_hover_and_tool_mode",
+                    (not on_margin["hovered"] and on_margin["pointerEvents"] == "none")
+                    and (on_slot["hovered"] and on_slot["pointerEvents"] == "auto")
+                    and (in_draw["annotating"] and in_draw["pointerEvents"] == "none"),
+                    f"margin={on_margin}, slot={on_slot}, draw={in_draw}",
+                )
                 check_saves_and_print(pg, cov, record)
                 check_editing_flows(pg, cov, record)
                 check_add_edit_table_and_fonts(pg, cov, record, out, png_path)

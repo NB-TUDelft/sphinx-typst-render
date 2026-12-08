@@ -122,24 +122,61 @@ def test_a_weekly_box_per_group_from_the_first_day(tmp_path: Path) -> None:
     )
     page = _build(src, tmp_path)
     boxes = re.findall(
-        r'<section class="typst-overview-highlight" data-from="([\d-]+)" data-until="([\d-]+)" hidden>'
+        r'<section class="typst-overview-highlight" data-from="([^"]+)" data-until="([^"]+)" hidden>'
         r'\s*<h2 class="typst-overview-group">(.*?)</h2>(.*?)</section>',
         page,
         re.S,
     )
     assert [(begin, end, title) for begin, end, title, _ in boxes] == [
-        ("2026-11-21", "2026-11-28", "This week"),
-        ("2026-11-28", "2026-12-05", "This week"),
+        ("2026-11-21T00:00", "2026-11-28T00:00", "This week"),
+        ("2026-11-28T00:00", "2026-12-05T00:00", "This week"),
     ]
     assert [card["title"] for card in _cards(boxes[0][3])] == ["Entry 1.1", "Entry 1.2"]
     assert [card["title"] for card in _cards(boxes[1][3])] == ["Entry 2.1"]
     assert "document.currentScript" in page
 
 
-def test_a_weekly_box_needs_a_group_and_a_date(tmp_path: Path) -> None:
+@pytest.mark.parametrize("spec", ["Week 1, 2026-11-06 18:00", "Week 1, 2026-11-06T18:00"])
+def test_a_weekly_box_accepts_a_switch_time(tmp_path: Path, spec: str) -> None:
     src = _project(tmp_path, "")
     (src / "misc" / "logbooks.rst").write_text(
-        "Log books\n=========\n\n.. typst-overview::\n   :highlight-weekly: Week 1\n"
+        f"Log books\n=========\n\n.. typst-overview::\n   :highlight-title: This week\n   :highlight-weekly: {spec}\n"
+    )
+    page = _build(src, tmp_path)
+    boxes = re.findall(
+        r'<section class="typst-overview-highlight" data-from="([^"]+)" data-until="([^"]+)" hidden>',
+        page,
+    )
+    assert boxes == [
+        ("2026-11-06T18:00", "2026-11-13T18:00"),
+        ("2026-11-13T18:00", "2026-11-20T18:00"),
+    ]
+
+    # Exact boundary & overflow checks matching _SHOW_TODAY's [data-from, data-until) predicate:
+    def active(now: str) -> list[int]:
+        return [i for i, (lo, hi) in enumerate(boxes) if lo <= now < hi]
+
+    assert active("2026-11-06T17:59") == []  # before first window: nothing pinned
+    assert active("2026-11-06T18:00") == [0]  # Week 1 opens at Friday 18:00
+    assert active("2026-11-13T17:59") == [0]  # still Week 1 one minute before switch
+    assert active("2026-11-13T18:00") == [1]  # switches to Week 2 at Friday 18:00
+    assert active("2026-11-20T18:00") == []  # after last window ends: nothing pinned
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "Week 1",
+        "Week 1, 2026-02-30",
+        "Week 1, 2026-11-06 25:00",
+        "Week 1, 2026-11-06 18:00:30",
+        "Week 1, 20261106",
+    ],
+)
+def test_a_weekly_box_rejects_invalid_dates_and_times(tmp_path: Path, bad: str) -> None:
+    src = _project(tmp_path, "")
+    (src / "misc" / "logbooks.rst").write_text(
+        f"Log books\n=========\n\n.. typst-overview::\n   :highlight-weekly: {bad}\n"
     )
     page = _build(src, tmp_path)
     assert "data-from" not in page
