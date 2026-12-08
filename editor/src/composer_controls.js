@@ -131,9 +131,12 @@ export function renderLabelInput(ctx, block, index, placeholder, inputId = 'lbBl
     placeholder,
     'aria-label': 'Block title',
   });
+  // Native title tooltips never show on a disabled input, so mirror the reason
+  // onto the wrapping label (which still receives hover).
+  const noTitleRoom = 'No room for a title. Make room on the page first.';
   if (!canStart) {
     input.disabled = true;
-    input.title = 'No room for a title. Make room on the page first.';
+    input.title = noTitleRoom;
   }
   input.addEventListener('input', () => {
     const cur = ctx.getBlocks()[index];
@@ -155,7 +158,7 @@ export function renderLabelInput(ctx, block, index, placeholder, inputId = 'lbBl
       if (lbl) lbl.textContent = val.trim();
     }
   });
-  return $('label', { class: 'lb-sub-field' }, $('span', {}, 'Title (optional)'), input);
+  return $('label', { class: 'lb-sub-field', ...(!canStart ? { title: noTitleRoom } : {}) }, $('span', {}, 'Title (optional)'), input);
 }
 
 export function renderTextControls(ctx, block, index) {
@@ -277,6 +280,15 @@ export function renderImageHeightSlider(ctx, block, index) {
     'aria-label': 'Image block height (% of page)',
     ...(locked ? { disabled: '', title: 'No extra vertical room on this page' } : {}),
   });
+  // While dragging, suppress text selection across the modal (cleared on release anywhere).
+  slider.addEventListener('pointerdown', () => {
+    const modal = slider.closest('.lb-modal');
+    if (!modal) return;
+    modal.classList.add('lb-height-dragging');
+    const endDrag = () => modal.classList.remove('lb-height-dragging');
+    window.addEventListener('pointerup', endDrag, { once: true });
+    window.addEventListener('pointercancel', endDrag, { once: true });
+  });
   slider.addEventListener('input', () => {
     const clamped = Math.max(minPct, Math.min(maxPct, Math.round(Number(slider.value))));
     slider.value = String(clamped);
@@ -328,7 +340,7 @@ export function renderStepper({ label, valId, decId, incId, value, canDec, canIn
   );
 }
 
-export function renderCheckRow({ id, title, desc = '', checked, enabled, onChange }) {
+export function renderCheckRow({ id, title, desc = '', checked, enabled, onChange, disabledTitle = '' }) {
   const cb = $('input', { id, type: 'checkbox' });
   cb.checked = Boolean(checked);
   if (!enabled) cb.disabled = true;
@@ -336,7 +348,11 @@ export function renderCheckRow({ id, title, desc = '', checked, enabled, onChang
   const text = desc
     ? $('span', { class: 'lb-check-text' }, $('strong', {}, title), $('span', {}, desc))
     : $('span', { class: 'lb-check-text' }, $('strong', {}, title));
-  return $('label', { class: `lb-check-row${desc ? '' : ' lb-check-inline'}${enabled ? '' : ' lb-disabled'}` }, cb, text);
+  // Native title tooltips never show on a disabled checkbox, so put the reason
+  // on the wrapping label (which still receives hover).
+  const labelAttrs = { class: `lb-check-row${desc ? '' : ' lb-check-inline'}${enabled ? '' : ' lb-disabled'}` };
+  if (!enabled && disabledTitle) labelAttrs.title = disabledTitle;
+  return $('label', labelAttrs, cb, text);
 }
 
 export function renderTableControls(ctx, block, index, { showNumbered = true, idSuffix = '', canFitPatch = null } = {}) {
@@ -391,6 +407,7 @@ export function renderTableControls(ctx, block, index, { showNumbered = true, id
       title: 'Large rows',
       checked: block.largeRows,
       enabled: canLarge,
+      disabledTitle: 'No room for large rows. Make room on the page first.',
       onChange: (checked) => ctx.onUpdateBlock(index, { largeRows: checked }),
     }),
   );

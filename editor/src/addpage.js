@@ -20,10 +20,49 @@ import { askConfirm, CUSTOM_TITLE, exerciseSelect, trapFocus } from './dialogs.j
 import { liveFont } from './hints.js';
 import { defaultImageBlock, layoutPage, MARGIN, normalizeSpec, pageSize, TITLE_MAX } from './layout.js';
 import { createPanZoom } from './panzoom.js';
-import { GENERAL } from './state.js';
+import { GENERAL, state } from './state.js';
 import { $ } from './util.js';
 
 const resolvedTitle = (st) => (st.titleMode === 'custom' ? st.customTitle.trim() : st.selectEl?.value || st.exercise);
+
+// In-memory per-document Add-page draft (SPEC 2). Keyed by the autosave
+// document identity so two logbooks never share a draft. The Edit-page
+// composer neither reads nor writes it. Written on dismiss without a value
+// (backdrop-click, Esc, Cancel — including a Simple "Reset to default" first,
+// which is just live state by then) and deleted on successful insert.
+const addDrafts = new Map();
+const addDraftKey = () => state.saveKey || state.id || state.doc || null;
+
+function snapshotAddDraft(st) {
+  return {
+    exercise: st.titleMode === 'custom' ? st.customTitle : st.exercise,
+    subtitle: st.subtitle,
+    mode: st.mode,
+    blocks: structuredClone(st.blocks),
+    selected: st.selected,
+    simpleKind: st.simpleKind,
+    simpleIncludeText: st.simpleIncludeText,
+    simpleTableCount: st.simpleTableCount,
+    simpleDrafts: structuredClone(st.simpleDrafts),
+    advancedSnapshot: st.advancedSnapshot ? structuredClone(st.advancedSnapshot) : null,
+    simpleOverride: st.simpleOverride,
+  };
+}
+
+function restoreAddDraft(st, saved) {
+  if (saved.mode === 'simple' || saved.mode === 'advanced') st.mode = saved.mode;
+  if (Array.isArray(saved.blocks)) st.blocks = structuredClone(saved.blocks);
+  if (saved.simpleDrafts) st.simpleDrafts = structuredClone(saved.simpleDrafts);
+  if (typeof saved.simpleKind === 'string') st.simpleKind = saved.simpleKind;
+  st.simpleIncludeText = Boolean(saved.simpleIncludeText);
+  if (Number.isInteger(saved.simpleTableCount)) st.simpleTableCount = Math.max(1, Math.min(3, saved.simpleTableCount));
+  st.advancedSnapshot = saved.advancedSnapshot ? structuredClone(saved.advancedSnapshot) : null;
+  st.simpleOverride = Boolean(saved.simpleOverride);
+  if (typeof saved.subtitle === 'string') st.subtitle = saved.subtitle;
+  st.selected = st.blocks.length
+    ? Math.max(0, Math.min(Number.isInteger(saved.selected) ? saved.selected : 0, st.blocks.length - 1))
+    : -1;
+}
 
 function updateBlock(st, ctx, index, patch, fullRender = true) {
   const cur = st.blocks[index];
@@ -298,14 +337,16 @@ export function askAddPage({ preselect, initial = null, pageNumber = null, check
     const isEdit = Boolean(initial);
     const resolvedSize = pageSize(size?.width, size?.height);
     const initSpec = initial ? normalizeSpec({ ...initial, exercise: initial.exercise || preselect }) : null;
-    const initialTitle = initSpec?.exercise || preselect || GENERAL;
+    const draftKey = isEdit ? null : addDraftKey();
+    const savedDraft = draftKey !== null ? (addDrafts.get(draftKey) ?? null) : null;
+    const initialTitle = savedDraft?.exercise || initSpec?.exercise || preselect || GENERAL;
 
     const openInSimple = !isEdit || isSimpleCompatible(initSpec.blocks);
     const st = {
       exercise: initialTitle,
       titleMode: 'premade',
       customTitle: '',
-      subtitle: initSpec?.subtitle || '',
+      subtitle: (savedDraft?.subtitle ?? initSpec?.subtitle) || '',
       blocks: initSpec ? structuredClone(initSpec.blocks) : [],
       selected: initSpec ? 0 : -1,
       mode: openInSimple ? 'simple' : 'advanced',
@@ -347,6 +388,7 @@ export function askAddPage({ preselect, initial = null, pageNumber = null, check
     const ctx = createComposerContext(st);
     st.topRowEl = buildHeaderRow(st, ctx, initialTitle);
     st.simpleDrafts = freshSimpleDrafts(ctx);
+    if (savedDraft) restoreAddDraft(st, savedDraft);
     if (isEdit && openInSimple) {
       seedSimpleFromBlocks(st, initSpec.blocks, ctx);
     }
@@ -360,12 +402,20 @@ export function askAddPage({ preselect, initial = null, pageNumber = null, check
     const scroll = $('div', { class: 'lb-add-scroll' }, st.topRowEl, body);
     st.dlg = $('div', { class: 'lb-modal lb-add-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': isEdit ? 'Edit page' : 'Add page', tabindex: '-1' }, scroll, st.actionsEl);
 
+    // Backdrop dismiss only when the press started on the backdrop itself, so a
+    // pointer drag starting inside the modal (e.g. an image height slider)
+    // and ending on the backdrop does not discard the composer into a draft.
+    let backdropDown = false;
     const overlay = $(
       'div',
       {
         class: 'lb-modal-backdrop',
+        onpointerdown: (e) => {
+          backdropDown = e.target === overlay;
+        },
         onclick: (e) => {
-          if (e.target === overlay) st.close(null);
+          if (e.target === overlay && backdropDown) st.close(null);
+          backdropDown = false;
         },
       },
       st.dlg,
@@ -387,6 +437,10 @@ export function askAddPage({ preselect, initial = null, pageNumber = null, check
     st.close = (val) => {
       if (st.closed) return;
       st.closed = true;
+      if (!isEdit && draftKey !== null) {
+        if (val?.blocks?.length) addDrafts.delete(draftKey);
+        else if (!val) addDrafts.set(draftKey, snapshotAddDraft(st));
+      }
       document.removeEventListener('keydown', onKey, true);
       overlay.remove();
       prev?.focus?.();

@@ -273,10 +273,17 @@ def open_advanced_add_page(pg, clear=True):
     """Open Add page, switch from Simple to Advanced mode, and optionally clear the default Text block."""
     pg.click(SEL_ADD_PAGE)
     pg.wait_for_selector(SEL_MODE_ADVANCED, state="visible")
-    pg.click(SEL_MODE_ADVANCED)
+    # Since v1.2.0 a cancelled composer is restored on reopen. Both mode buttons
+    # toggle, so only switch when Simple is still active: clicking Advanced while
+    # already there would switch back to Simple behind a confirm dialog.
+    if not pg.evaluate("document.getElementById('lbModeAdvanced')?.classList.contains('lb-on') === true"):
+        pg.click(SEL_MODE_ADVANCED)
     pg.wait_for_selector(SEL_ADD_TEXT, state="visible")
-    if clear and pg.locator(SEL_CARD0_REMOVE).count() > 0:
-        pg.click(SEL_CARD0_REMOVE)
+    if clear:
+        for _ in range(12):
+            if pg.locator(SEL_CARD0_REMOVE).count() == 0:
+                break
+            pg.click(SEL_CARD0_REMOVE)
 
 
 def run_suite():
@@ -1013,7 +1020,7 @@ def _check_mixed_and_table_edits(pg, cov, record, png_path, tbl_page, tbl_fields
 
 
 def _check_empty_composer_and_grid(pg, record):
-    """Checks 43, 43a, 43b: Simple/Advanced mode, non-destructive stash, image slider, custom title, live grid."""
+    """Checks 43, 43a, 43b: Simple/Advanced mode, non-destructive stash, image slider, custom title, live grid, Cancel-kept draft restore."""
     ok_disabled_js = "document.getElementById('lbAddOk')?.disabled === true"
     cards_count_js = "document.querySelectorAll('.lb-block-card').length"
     pg.click(SEL_ADD_PAGE)
@@ -1100,7 +1107,21 @@ def _check_empty_composer_and_grid(pg, record):
     )
     pg.click("#lbAddCancel")
 
-    open_advanced_add_page(pg)
+    # v1.2.0: cancelling keeps the in-memory draft, so reopening restores the
+    # Advanced composer exactly as it was (mode, blocks, slider state) instead
+    # of starting empty. Assert the restore, then clear the restored cards to
+    # continue with the empty-composer checks below.
+    pg.click(SEL_ADD_PAGE)
+    pg.wait_for_selector(SEL_MODE_ADVANCED, state="visible")
+    draft_restored = pg.evaluate(
+        "document.getElementById('lbModeAdvanced')?.classList.contains('lb-on') === true"
+        " && document.querySelectorAll('.lb-block-card').length === 2"
+    )
+    for _ in range(12):
+        if pg.locator(SEL_CARD0_REMOVE).count() == 0:
+            break
+        pg.click(SEL_CARD0_REMOVE)
+    pg.wait_for_selector(SEL_ADD_TEXT, state="visible")
     starts_empty = (
         pg.evaluate(cards_count_js) == 0
         and pg.evaluate(ok_disabled_js)
@@ -1118,20 +1139,29 @@ def _check_empty_composer_and_grid(pg, record):
     pg.click(SEL_CARD0_REMOVE)
     back_to_empty = pg.evaluate(cards_count_js) == 0 and pg.evaluate(ok_disabled_js)
     pg.click("#lbAddCancel")
+    # v1.2.0: this Cancel also keeps a draft (Advanced, custom title, no blocks),
+    # so the reopen below must restore it rather than start fresh and simple.
     pg.click(SEL_ADD_PAGE)
-    fresh_ok = pg.evaluate(
-        "document.getElementById('lbModeSimple')?.classList.contains('lb-on') === true"
-        " && document.getElementById('lbAddTitleCustom')?.hidden === true"
-        " && !document.getElementById('lbAddSubtitle')"
+    pg.wait_for_selector(SEL_MODE_ADVANCED, state="visible")
+    draft_kept = pg.evaluate(
+        "document.getElementById('lbModeAdvanced')?.classList.contains('lb-on') === true"
+        " && document.getElementById('lbAddTitleCustom')?.hidden === false"
+        " && document.getElementById('lbAddTitleCustom')?.value === 'Custom Lab Page'"
+        " && document.querySelectorAll('.lb-block-card').length === 0"
+        " && document.getElementById('lbAddOk')?.disabled === true"
     )
     record(
-        "43_add_page_opens_empty_with_custom_title_and_subtitle",
-        starts_empty and custom_blocks_empty_submit and custom_enables_submit and back_to_empty and fresh_ok,
-        f"empty={starts_empty}, custom_req={custom_blocks_empty_submit and custom_enables_submit}, remove_last={back_to_empty}, fresh={fresh_ok}",
+        "43_add_page_cancel_keeps_draft_empty_custom",
+        draft_restored and starts_empty and custom_blocks_empty_submit and custom_enables_submit and back_to_empty and draft_kept,
+        f"restored={draft_restored}, empty={starts_empty}, custom_req={custom_blocks_empty_submit and custom_enables_submit}, remove_last={back_to_empty}, kept={draft_kept}",
     )
 
-    pg.click(SEL_MODE_ADVANCED)
-    pg.click(SEL_CARD0_REMOVE)
+    # Already back in Advanced via the restored draft: only switch when needed,
+    # and only remove a card when one is there.
+    if not pg.evaluate("document.getElementById('lbModeAdvanced')?.classList.contains('lb-on') === true"):
+        pg.click(SEL_MODE_ADVANCED)
+    if pg.locator(SEL_CARD0_REMOVE).count() > 0:
+        pg.click(SEL_CARD0_REMOVE)
     pg.click(SEL_ADD_IMAGE)
     no_premade_notes_img = pg.evaluate(cards_count_js) == 1
     slots_js = "document.querySelectorAll('#lbAddPagePreview .lb-pv-img').length"

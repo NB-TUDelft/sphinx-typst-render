@@ -327,15 +327,21 @@ body.lb-custom .pdfViewer .page {
 	font-size: 12px;
 	white-space: nowrap;
 }
-.lb-status[data-tone="ok"]::before {
+.lb-status[data-tone="ok"]::before,
+.lb-status[data-tone="warn"]::before {
 	content: "";
 	display: inline-block;
 	width: 7px;
 	height: 7px;
 	border-radius: 50%;
-	background: oklch(61.37% 0.1504 152.3);
 	margin-right: 6px;
 	vertical-align: 1px;
+}
+.lb-status[data-tone="ok"]::before {
+	background: oklch(61.37% 0.1504 152.3);
+}
+.lb-status[data-tone="warn"]::before {
+	background: oklch(49.91% 0.1415 42.29);
 }
 .lb-status[data-tone="warn"] {
 	color: oklch(49.91% 0.1415 42.29);
@@ -442,7 +448,10 @@ body.lb-busy #lbSaveBadge::after {
 		display: inline;
 	}
 	.lb-status {
-		display: none;
+		font-size: 0;
+	}
+	.lb-status::before {
+		margin-right: 0;
 	}
 }
 /* Set by the bar itself when it would otherwise wrap (see buildBar). */
@@ -451,6 +460,9 @@ body.lb-busy #lbSaveBadge::after {
 }
 #lbBar.lb-c2 .lb-status {
 	font-size: 0;
+}
+#lbBar.lb-c2 .lb-status::before {
+	margin-right: 0;
 }
 #lbBar.lb-c3 .lb-group .lb-tb-label {
 	display: none;
@@ -721,6 +733,10 @@ body:not(.lb-annotating) .lb-slot.lb-filled .lb-slot-bar:has(:focus-visible) {
 .lb-select:focus-visible {
 	outline: 2px solid var(--lb-accent);
 	outline-offset: 1px;
+}
+/* Hide the native dropdown arrow (legacy Edge/IE) so only the custom chevron shows. */
+.lb-select::-ms-expand {
+	display: none;
 }
 .lb-modal-actions {
 	display: flex;
@@ -1668,6 +1684,12 @@ body.lb-side-open #lbSide {
 	width: max(0%, calc(var(--val-pct, 0%) - var(--min-pct, 0%)));
 	background: var(--lb-accent);
 }
+/* While dragging the height slider, suppress text selection across the modal. */
+.lb-modal.lb-height-dragging,
+.lb-modal.lb-height-dragging * {
+	user-select: none;
+	-webkit-user-select: none;
+}
 .lb-height-slider {
 	position: absolute;
 	inset: 0;
@@ -1781,12 +1803,11 @@ body.lb-side-open #lbSide {
 }
 .lb-add-preview-stage {
 	width: 100%;
-	overflow: hidden;
+	overflow: auto;
 	padding: 6px;
 	margin: -6px;
-	display: flex;
-	align-items: center;
-	justify-content: center;
+	display: block;
+	overscroll-behavior: contain;
 }
 .lb-add-preview-stage.lb-pv-zoomed {
 	cursor: grab;
@@ -1796,12 +1817,9 @@ body.lb-side-open #lbSide {
 	cursor: grabbing;
 }
 .lb-add-preview-pan {
-	display: flex;
-	align-items: center;
-	justify-content: center;
+	display: block;
 	width: 100%;
-	transform-origin: center center;
-	will-change: transform;
+	margin: 0 auto;
 }
 .lb-add-cap {
 	margin-top: 8px;

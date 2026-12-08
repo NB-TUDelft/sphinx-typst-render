@@ -19,7 +19,7 @@
  * page-dictionary flag), so a saved copy can be reopened and edited later.
  */
 
-import { autosaveNow, offerRestore } from './autosave.js';
+import { adoptNewerSave, autosaveNow, offerRestore } from './autosave.js';
 import { config } from './config.js';
 import { analyse, unparked } from './document.js';
 import { exportPdf, flattenedBytes } from './export.js';
@@ -30,7 +30,7 @@ import { checkForUpdate, isUpdateReload, reconcileUpdate, returnToPlace, trackPl
 import { fillSidebar, markCurrent } from './sidebar.js';
 import { decoratePage } from './slots.js';
 import { AUTOSAVE_MS, app, state } from './state.js';
-import { setSaveBadge } from './status.js';
+import { setSaveBadge, showOtherTabBadge } from './status.js';
 import { buildBar, syncMode, syncPage, syncTitle, syncZoom, updatePageButtons } from './toolbar.js';
 import { toast } from './util.js';
 
@@ -40,6 +40,9 @@ trackPlace();
 watchForUpdates();
 
 // Tell other tabs which document is open here; the later tab turns its autosave off.
+// A background tab that is focused or clicked takes ownership back silently: the
+// owning tab flushes to IndexedDB and steps down, and this tab opens the newer
+// save only when there is one. No toast either way.
 const channel = 'BroadcastChannel' in globalThis ? new BroadcastChannel(config.storage) : null;
 if (channel)
   channel.onmessage = ({ data }) => {
@@ -47,10 +50,58 @@ if (channel)
     if (data.type === 'hello' && !state.otherTab) channel.postMessage({ type: 'taken', id: state.saveKey });
     if (data.type === 'taken' && !state.otherTab) {
       state.otherTab = true;
-      setSaveBadge('Autosave off (open in another tab)');
+      showOtherTabBadge();
       toast(`This ${config.noun} is open in another tab too. Autosave is off here, so please work in one tab.`, 9000);
     }
+    if (data.type === 'claim' && !state.otherTab) {
+      // Another tab was focused or clicked: flush our work, then step down silently.
+      void (async () => {
+        const id = state.saveKey;
+        await autosaveNow(false, { force: true });
+        if (!state.saveKey || state.saveKey !== id) return;
+        state.otherTab = true;
+        showOtherTabBadge();
+        channel.postMessage({ type: 'stepped-down', id });
+      })();
+    }
+    if ((data.type === 'stepped-down' || data.type === 'release') && state.otherTab) {
+      // Ownership is ours again: open the newer save only when there is one.
+      void (async () => {
+        const id = state.saveKey;
+        claiming = false;
+        await adoptNewerSave();
+        if (!state.saveKey || state.saveKey !== id) return;
+        state.otherTab = false;
+        setSaveBadge('Autosave on', 'ok');
+      })();
+    }
   };
+
+// Focus or click claims ownership of autosave; the handoff itself stays silent.
+let claiming = false;
+function claimOwnership() {
+  if (!state.otherTab || !state.saveKey || claiming || !channel) return;
+  claiming = true;
+  const id = state.saveKey;
+  channel.postMessage({ type: 'claim', id });
+  setTimeout(() => {
+    claiming = false;
+    // No owner answered (e.g. two tabs opened at once, so nobody owns it):
+    // take ownership silently instead of staying paused until a reload.
+    if (state.otherTab && state.saveKey === id) {
+      state.otherTab = false;
+      void adoptNewerSave().finally(() => {
+        if (state.saveKey === id && !state.otherTab) setSaveBadge('Autosave on', 'ok');
+      });
+    }
+  }, 2000);
+}
+globalThis.addEventListener('focus', claimOwnership);
+globalThis.addEventListener('pointerdown', claimOwnership, true);
+// An owning tab that closes releases ownership, so the tab left behind resumes silently.
+globalThis.addEventListener('pagehide', () => {
+  if (channel && state.saveKey && !state.otherTab) channel.postMessage({ type: 'release', id: state.saveKey });
+});
 
 async function onDocumentLoaded() {
   const a = app();
