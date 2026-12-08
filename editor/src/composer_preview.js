@@ -164,12 +164,13 @@ function clampTableCellValue(probe, { isHeader, r, c }, val, lastValid, font, sk
   return fitLabelPrefix(probe, mutAssign, val, font, skip, cw);
 }
 
-function applyTableCellInput(st, ctx, sheet, cell, inp, ref, stateRef, raw) {
+function applyTableCellInput(st, ctx, dom, ref, stateRef, raw) {
+  const { sheet, cell, inp } = dom;
   if (!inp.isConnected) return;
   const { blockIndex, isHeader, r, c, setVal } = ref;
   let val = raw;
   const pending = st.font?.ensureFor(val, () => {
-    if (inp.isConnected) applyTableCellInput(st, ctx, sheet, cell, inp, ref, stateRef, inp.value);
+    if (inp.isConnected) applyTableCellInput(st, ctx, dom, ref, stateRef, inp.value);
   });
   const cw = ctx.contentW();
   const curBlk = st.blocks[blockIndex];
@@ -207,6 +208,7 @@ function wireTableCellInput(st, ctx, sheet, cell, inp, { blockIndex, isHeader, r
     if (!cur) return;
     ctx.onReplaceBlock(blockIndex, assign(cur, val));
   };
+  const dom = { sheet, cell, inp };
   const stateRef = { lastValid: initialText };
   const ref = { blockIndex, isHeader, r, c, setVal };
 
@@ -217,7 +219,7 @@ function wireTableCellInput(st, ctx, sheet, cell, inp, { blockIndex, isHeader, r
   inp.addEventListener('blur', (e) => {
     if (!e.relatedTarget?.closest?.('.lb-pv-table')) sheet.querySelector('.lb-pv-cell-hint')?.remove();
   });
-  inp.addEventListener('input', () => applyTableCellInput(st, ctx, sheet, cell, inp, ref, stateRef, inp.value));
+  inp.addEventListener('input', () => applyTableCellInput(st, ctx, dom, ref, stateRef, inp.value));
 }
 
 function renderPreviewHeaderCell(st, ctx, sheet, lay, item, hc, checkMode) {

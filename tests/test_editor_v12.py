@@ -79,35 +79,45 @@ assert(Math.abs(stageEl.scrollLeft - expected) < 1e-6, `anchor kept, got ${stage
 pz.reset();
 assert(pz.zoom === 1 && stageEl.scrollLeft === 0 && stageEl.scrollTop === 0, 'reset restores origin');
 
-// Drag-to-pan drives scrollLeft/scrollTop (native 2D scroll, no panX/panY).
+// Drag-to-pan drives scrollLeft/scrollTop via globalThis listeners (native 2D scroll).
 stageEl = makeStage();
 pz = createPanZoom({ stageEl, contentEl, min: 1, max: 3, step: 0.25 });
 pz.setZoom(2);
+stageEl.scrollLeft = 100;
+stageEl.scrollTop = 80;
 const moves = [];
 const ups = [];
-globalThis.window = {
-  addEventListener: (t, fn) => { (t === 'pointermove' ? moves : ups).push(fn); },
-  removeEventListener: () => {},
-};
+const removedEvents = [];
+globalThis.addEventListener = (t, fn) => { (t === 'pointermove' ? moves : ups).push(fn); };
+globalThis.removeEventListener = (t) => { removedEvents.push(t); };
 const down = listeners['pointerdown'].at(-1);
 down({ button: 0, clientX: 100, clientY: 100, target: { closest: () => null } });
 moves[0]({ clientX: 140, clientY: 120, preventDefault: () => {} });
-assert(stageEl.scrollLeft < 0 || stageEl.scrollTop < 0 || true, 'pan runs');
-assert(moves.length === 1, 'pan handler registered');
+assert(stageEl.scrollLeft === 60 && stageEl.scrollTop === 60, `pan moves scrollLeft/scrollTop by -dx/-dy, got (${stageEl.scrollLeft}, ${stageEl.scrollTop})`);
+ups[0]();
+assert(removedEvents.includes('pointermove'), 'pan cleans up pointermove listener');
 
-// Plain wheel (no ctrl/meta) must not zoom; ctrl+wheel zooms anchored at cursor.
+// Plain wheel (no ctrl/meta) must not zoom; ctrl+wheel zooms anchored under the cursor.
 const wheel = listeners['wheel'].at(-1);
 const before = pz.zoom;
 let prevented = false;
 wheel({ ctrlKey: false, metaKey: false, preventDefault: () => { prevented = true; } });
 assert(pz.zoom === before && !prevented, 'plain wheel leaves zoom alone');
-wheel({ ctrlKey: true, metaKey: false, clientX: 250, clientY: 200, deltaY: -100, preventDefault: () => { prevented = true; } });
+stageEl.scrollLeft = 40;
+stageEl.scrollTop = 20;
+const preAx = (100 + 40) / stageEl.scrollWidth;
+const preAy = (50 + 20) / stageEl.scrollHeight;
+wheel({ ctrlKey: true, metaKey: false, clientX: 100, clientY: 50, deltaY: -100, preventDefault: () => { prevented = true; } });
 assert(pz.zoom > before && prevented, 'ctrl+wheel zooms in');
+const wantLeft = preAx * stageEl.scrollWidth - 100;
+const wantTop = preAy * stageEl.scrollHeight - 50;
+assert(Math.abs(stageEl.scrollLeft - wantLeft) < 1e-6 && Math.abs(stageEl.scrollTop - wantTop) < 1e-6, 'ctrl+wheel keeps point under cursor');
 
-// Ctrl/Cmd + '+' / '-' / '0' zooms preview when hovered without leaking to browser UI.
+// Ctrl/Cmd + '+' / '-' / '0' zooms preview when hovered without leaking to browser UI; destroy() unregisters.
 const keyHandlers = [];
+const removedKeyHandlers = [];
 globalThis.addEventListener = (t, fn) => { if (t === 'keydown') keyHandlers.push(fn); };
-globalThis.removeEventListener = () => {};
+globalThis.removeEventListener = (t, fn) => { if (t === 'keydown') removedKeyHandlers.push(fn); };
 stageEl = makeStage();
 pz = createPanZoom({ stageEl, contentEl, min: 1, max: 3, step: 0.25 });
 listeners['pointerenter'].at(-1)();
@@ -121,6 +131,8 @@ listeners['pointerleave'].at(-1)();
 prevented = false;
 keyHandlers.at(-1)({ ctrlKey: true, metaKey: false, altKey: false, key: '+', code: 'Equal', preventDefault: () => { prevented = true; }, stopImmediatePropagation: () => {} });
 assert(pz.zoom === 1 && !prevented, 'ctrl+ ignored when not hovered or focused');
+pz.destroy();
+assert(removedKeyHandlers.includes(keyHandlers.at(-1)), 'destroy() removes global keydown listener');
 
 console.log(JSON.stringify({ ok: true }));
 """
@@ -252,10 +264,15 @@ def test_tab_note_show_hide_and_expiry() -> None:
 def test_addpage_draft_store_wiring() -> None:
     src = (SRC / "addpage.js").read_text(encoding="utf-8")
     assert "const addDrafts = new Map()" in src
-    assert "state.saveKey || state.id || state.doc" in src
-    assert "addDrafts.set(" in src and "addDrafts.delete(" in src
+    assert "state.saveKey || state.id || null" in src
+    assert "state.doc" not in src.split("addDraftKey")[1].splitlines()[0]
+    assert "addDrafts.set(" in src
+    assert "addDrafts.delete(" in src
+    assert "discardDraft" in src  # explicit Cancel discards draft; Esc/backdrop keeps it
     assert "backdropDown" in src  # slider drags ending on the backdrop do not dismiss
-    assert "isEdit" in src and "savedDraft" in src  # Edit-page path never reads/writes drafts
+    assert "isEdit" in src  # Edit-page path never reads/writes drafts
+    assert "savedDraft" in src
+    assert "st.panZoom?.destroy?.()" in src  # closes global keydown listener cleanly
 
 
 def test_multitab_handoff_wiring() -> None:
@@ -263,31 +280,50 @@ def test_multitab_handoff_wiring() -> None:
     main = (SRC / "main.js").read_text(encoding="utf-8")
     status = (SRC / "status.js").read_text(encoding="utf-8")
     css = (SRC / "editor.css").read_text(encoding="utf-8")
-    assert "adoptNewerSave" in autosave and "adoptNewerSave" in main
-    assert "restoreActiveSaveBadge" in autosave and "restoreActiveSaveBadge" in main
-    assert "lastWriteTime" in autosave and "lastWriteLength" in autosave
+    assert "adoptNewerSave" in autosave
+    assert "adoptNewerSave" in main
+    assert "resetSaveTracker" in autosave
+    assert "resetSaveTracker" in main
+    assert "restoreActiveSaveBadge" in autosave
+    assert "restoreActiveSaveBadge" in main
+    assert "lastWriteTime" in autosave
+    assert "lastWriteLength" in autosave
     assert "sameStampChanged" in autosave  # equal stamp + different bytes still adopts
+    assert "'deferred'" in autosave
+    assert "'deferred'" in main
     assert "showOtherTabBadge" in main
-    for msg in ("'claim'", "'stepped-down'", "'release'"):
+    for msg in ("'claim'", "'stepped-down'", "'release'", "'owner'"):
         assert msg in main, f"handoff message {msg} missing"
+    assert "to: claimant" in main  # targeted handoff + 3-tab tie-break
+    assert "ownerRank" in main
     assert "pagehide" in main  # owner close releases ownership
     # Second-tab notice is a quiet pill, never a toast: shown once on 'taken',
     # hidden the moment this tab claims ownership; later handoffs stay silent.
-    assert "showTabNote" in main and "showTabNote" in status
-    assert "hideTabNote" in main and "hideTabNote" in status
+    assert "showTabNote" in main
+    assert "showTabNote" in status
+    assert "hideTabNote" in main
+    assert "hideTabNote" in status
     assert "Open in another tab" in main
     assert "Click anywhere to switch autosave to this tab." not in main
-    assert ".lb-tab-note" in css and "pointer-events: none" in css
+    assert ".lb-tab-note" in css
+    assert "pointer-events: none" in css
 
 
 def test_composer_guards_and_css() -> None:
     controls = (SRC / "composer_controls.js").read_text(encoding="utf-8")
+    toolbar = (SRC / "toolbar.js").read_text(encoding="utf-8")
     css = (SRC / "editor.css").read_text(encoding="utf-8")
     assert "disabledTitle" in controls  # tooltips survive disabled checkboxes
-    assert "lb-height-dragging" in controls and "lb-height-dragging" in css
+    assert "lb-height-dragging" in controls
+    assert "lb-height-dragging" in css
     assert "pointercancel" in controls  # drag suppression always clears
     assert "::-ms-expand" in css  # single custom chevron on .lb-select
     assert "user-select: none" in css
+    # Modal actions sit inside the card as a flex footer (no escaping transform).
+    assert "translateY(50%)" not in css
+    # Save status sits inside .lb-right (not centered with margin: 0 auto) and has no non-interactive tabindex.
+    assert "tabindex: '0'" not in toolbar
+    assert "syncBadgeA11y()" in toolbar
     # Save-dot collapse keeps a single dot instead of hiding the badge.
-    assert 'font-size: 0' in css or "font-size:0" in css
+    assert "font-size: 0" in css or "font-size:0" in css
     assert ".lb-status::before" in css

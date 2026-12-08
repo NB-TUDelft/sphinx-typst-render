@@ -38,16 +38,22 @@ The package is `src/sphinx_typst_render/`, built with `uv_build`.
   theme's download dropdown, added in the browser.
 - `fonts/`: Maple Mono, bundled.
 
-`editor/src/` holds the editor's modules: `main.js` starts it, `viewer.js`
-assembles pdf.js's viewer components, `layout.js` computes pure flexible-block
-geometry (in PDF points, at the document's page size) for added pages,
-`page_format.js` handles the versioned `LogbookPageLayout` (`v: 3`) codec and
-legacy readers (`v: 0`–`v: 2`), `addpage.js` runs the flexible Add/Edit page
-composer with vertical block cards, live image-grid hover preview and centred
-table check step, `pages.js` handles adding, atomic in-place editing (with 30 s
-Undo) and deleting added pages, and the rest add the editing, font fallback
-chains (`text.js`, using bundled Noto Sans Regular/Bold in `_editor/fonts/`),
-autosave and live updates (`README.md`, "Developing the editor").
+`editor/src/` holds the editor's modules: `main.js` starts it and coordinates
+multi-tab BroadcastChannel autosave handoff, `viewer.js` assembles pdf.js's
+viewer components, `layout.js` computes pure flexible-block geometry (in PDF
+points, at the document's page size, with bounded image `heightFrac`) for added
+pages, `page_format.js` handles the versioned `LogbookPageLayout` (`v: 4`)
+codec and legacy readers (`v: 0`–`v: 3`), `addpage.js` coordinates the Add/Edit
+page modal (delegating block controls to `composer_controls.js`, live to-scale
+preview and inline table-cell editing to `composer_preview.js`, Simple/Advanced
+mode switching and presets to `composer_simple.js`, and layout-scaled preview
+pan/zoom to `panzoom.js`), `pages.js` handles adding, atomic in-place editing
+(with 30 s Undo) and deleting added pages, `status.js` manages the toolbar save
+badge (beside Export PDF, collapsing to a dot with tooltip/a11y sync when space
+is tight) and quiet second-tab pill note, and the rest add the editing, font
+fallback chains (`text.js`, using bundled Noto Sans Regular/Bold in
+`_editor/fonts/`), autosave and live updates (`README.md`, "Developing the
+editor").
 
 Tests: `tests/` runs under pytest, with real Sphinx builds in process;
 `tests/test_kb.py` checks this knowledge base's index. `tools/editor_test.py`

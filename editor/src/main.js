@@ -19,7 +19,7 @@
  * page-dictionary flag), so a saved copy can be reopened and edited later.
  */
 
-import { adoptNewerSave, autosaveNow, offerRestore, restoreActiveSaveBadge } from './autosave.js';
+import { adoptNewerSave, autosaveNow, offerRestore, resetSaveTracker, restoreActiveSaveBadge } from './autosave.js';
 import { config } from './config.js';
 import { analyse, unparked } from './document.js';
 import { exportPdf, flattenedBytes } from './export.js';
@@ -41,70 +41,129 @@ watchForUpdates();
 
 // Tell other tabs which document is open here; the later tab turns its autosave off.
 // A background tab that is focused or clicked takes ownership back silently: the
-// owning tab flushes to IndexedDB and steps down, and this tab opens the newer
-// save only when there is one. No toast either way: the stepped-down tab only
-// shows one quiet pill note, and later handoffs stay completely silent.
+// owning tab flushes to IndexedDB and steps down, addressing only the claiming
+// tab so 3+ tabs never split-brain. When an owning tab closes, remaining tabs
+// run a deterministic focus/tabId tie-break so strictly one tab resumes autosave.
+const tabId = Array.from(globalThis.crypto.getRandomValues(new Uint32Array(4)), (n) => n.toString(36)).join('-');
 const channel = 'BroadcastChannel' in globalThis ? new BroadcastChannel(config.storage) : null;
-if (channel)
-  channel.onmessage = ({ data }) => {
-    if (!data || data.id !== state.saveKey || !state.saveKey) return;
-    if (data.type === 'hello' && !state.otherTab) channel.postMessage({ type: 'taken', id: state.saveKey });
-    if (data.type === 'taken' && !state.otherTab) {
-      state.otherTab = true;
-      showOtherTabBadge();
-      showTabNote('Open in another tab — click anywhere to switch autosave here');
-    }
-    if (data.type === 'claim' && !state.otherTab) {
-      // Another tab was focused or clicked: flush our work, then step down silently.
-      void (async () => {
-        const id = state.saveKey;
-        await autosaveNow(false, { force: true });
-        if (!state.saveKey || state.saveKey !== id) return;
-        state.otherTab = true;
-        showOtherTabBadge();
-        channel.postMessage({ type: 'stepped-down', id });
-      })();
-    }
-    if ((data.type === 'stepped-down' || data.type === 'release') && state.otherTab) {
-      // Ownership is ours again: open the newer save only when there is one.
-      void (async () => {
-        const id = state.saveKey;
-        claiming = false;
-        hideTabNote();
-        await adoptNewerSave();
-        if (!state.saveKey || state.saveKey !== id) return;
-        state.otherTab = false;
-        restoreActiveSaveBadge();
-      })();
-    }
-  };
+let claiming = false;
+let claimTimer = null;
+let steppingDown = false;
+let ownerRank = null;
+
+const myOwnerRank = () => `${document.hasFocus?.() ? '0' : '1'}:${tabId}`;
+
+function clearClaimTimer() {
+  if (claimTimer !== null) {
+    clearTimeout(claimTimer);
+    claimTimer = null;
+  }
+}
+
+async function takeOwnership(id, announceRank = null) {
+  const outcome = await adoptNewerSave();
+  if (!state.saveKey || state.saveKey !== id || outcome === 'deferred') return;
+  if (announceRank && ownerRank !== announceRank) return;
+  state.otherTab = false;
+  hideTabNote();
+  restoreActiveSaveBadge();
+  if (announceRank) channel?.postMessage({ type: 'owner', id, from: tabId, rank: announceRank });
+}
+
+async function stepDownForClaim(id, claimant) {
+  if (steppingDown) return;
+  steppingDown = true;
+  try {
+    await autosaveNow(false, { force: true });
+    if (!state.saveKey || state.saveKey !== id) return;
+    state.otherTab = true;
+    ownerRank = null;
+    showOtherTabBadge();
+    channel?.postMessage({ type: 'stepped-down', id, from: tabId, to: claimant });
+  } finally {
+    steppingDown = false;
+  }
+}
+
+function handlePeerOwner(data) {
+  if (state.otherTab && !ownerRank) return;
+  // An already-established owner (!state.otherTab && !ownerRank) outranks any election candidate.
+  const mine = ownerRank || '!';
+  if (typeof data.rank === 'string' && data.rank < mine) {
+    state.otherTab = true;
+    ownerRank = null;
+    showOtherTabBadge();
+  } else {
+    channel?.postMessage({ type: 'taken', id: state.saveKey, from: tabId, to: data.from });
+  }
+}
+
+function handleChannelMessage({ data }) {
+  if (!data || data.id !== state.saveKey || !state.saveKey || data.from === tabId) return;
+  if (data.to && data.to !== tabId) return;
+  if (data.type === 'hello' && !state.otherTab) {
+    channel.postMessage({ type: 'taken', id: state.saveKey, from: tabId, to: data.from });
+    return;
+  }
+  if (data.type === 'taken' && !state.otherTab) {
+    state.otherTab = true;
+    ownerRank = null;
+    showOtherTabBadge();
+    showTabNote('Open in another tab — click anywhere to switch autosave here');
+    return;
+  }
+  if (data.type === 'owner') {
+    handlePeerOwner(data);
+    return;
+  }
+  if (data.type === 'claim' && !state.otherTab) {
+    void stepDownForClaim(state.saveKey, data.from);
+    return;
+  }
+  if (data.type === 'stepped-down' && state.otherTab && data.to === tabId) {
+    clearClaimTimer();
+    claiming = false;
+    ownerRank = null;
+    hideTabNote();
+    void takeOwnership(state.saveKey);
+    return;
+  }
+  if (data.type === 'release' && state.otherTab) {
+    const id = state.saveKey;
+    const rank = myOwnerRank();
+    ownerRank = rank;
+    channel.postMessage({ type: 'owner', id, from: tabId, rank });
+    void takeOwnership(id, rank);
+  }
+}
+
+if (channel) channel.onmessage = handleChannelMessage;
 
 // Focus or click claims ownership of autosave; the handoff itself stays silent.
-let claiming = false;
 function claimOwnership() {
   if (!state.otherTab || !state.saveKey || claiming || !channel) return;
   claiming = true;
   const id = state.saveKey;
-  channel.postMessage({ type: 'claim', id });
+  channel.postMessage({ type: 'claim', id, from: tabId });
   hideTabNote(); // claiming dismisses the quiet note at once; the handoff itself stays silent
-  setTimeout(() => {
+  clearClaimTimer();
+  claimTimer = setTimeout(() => {
+    claimTimer = null;
     claiming = false;
     // No owner answered (e.g. two tabs opened at once, so nobody owns it):
-    // take ownership silently instead of staying paused until a reload.
+    // take ownership via deterministic tie-break instead of staying paused.
     if (state.otherTab && state.saveKey === id) {
-      state.otherTab = false;
-      hideTabNote();
-      void adoptNewerSave().finally(() => {
-        if (state.saveKey === id && !state.otherTab) restoreActiveSaveBadge();
-      });
+      const rank = myOwnerRank();
+      ownerRank = rank;
+      void takeOwnership(id, rank);
     }
   }, 2000);
 }
 globalThis.addEventListener('focus', claimOwnership);
 globalThis.addEventListener('pointerdown', claimOwnership, true);
-// An owning tab that closes releases ownership, so the tab left behind resumes silently.
+// An owning tab that closes releases ownership, so one remaining tab resumes silently.
 globalThis.addEventListener('pagehide', () => {
-  if (channel && state.saveKey && !state.otherTab) channel.postMessage({ type: 'release', id: state.saveKey });
+  if (channel && state.saveKey && !state.otherTab) channel.postMessage({ type: 'release', id: state.saveKey, from: tabId });
 });
 
 async function onDocumentLoaded() {
@@ -114,6 +173,10 @@ async function onDocumentLoaded() {
   if (fresh) {
     // New document: per-document bookkeeping starts over.
     state.onTransformStart?.();
+    resetSaveTracker();
+    clearClaimTimer();
+    claiming = false;
+    ownerRank = null;
     state.doc = null;
     state.filename = a.filename || 'document.pdf';
     state.opCount = 0;
@@ -149,7 +212,7 @@ async function onDocumentLoaded() {
   }
   if (fresh) {
     setSaveBadge('');
-    if (channel) channel.postMessage({ type: 'hello', id: state.saveKey });
+    if (channel) channel.postMessage({ type: 'hello', id: state.saveKey, from: tabId });
     await offerRestore({ quiet: isUpdateReload() });
     if (a.pdfDocument === state.doc) returnToPlace();
   }

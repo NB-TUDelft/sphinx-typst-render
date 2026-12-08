@@ -60,7 +60,7 @@ export function hideTabNote() {
 
 // The full text is always the tooltip; when the bar collapses the badge to a
 // single dot (font-size: 0), it also becomes the spoken label.
-function syncBadgeA11y() {
+export function syncBadgeA11y() {
   if (!badge) return;
   const text = badge.textContent || '';
   badge.title = text;

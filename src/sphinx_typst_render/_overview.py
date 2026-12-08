@@ -13,6 +13,7 @@ from __future__ import annotations
 import datetime
 import html
 import re
+from typing import Any, ClassVar
 
 from docutils import nodes
 from docutils.parsers.rst import directives
@@ -53,6 +54,7 @@ def _labels(value: str) -> list[str]:
 
 
 _WEEKLY_START_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?$")
+_WEEKLY_FMT = "%Y-%m-%dT%H:%M"
 
 
 def _parse_weekly_start(value: str) -> datetime.datetime | None:
@@ -90,7 +92,7 @@ class TypstOverviewDirective(SphinxDirective):
     """
 
     has_content = False
-    option_spec = {
+    option_spec: ClassVar[dict[str, Any]] = {
         "highlight": directives.unchanged,
         "highlight-title": directives.unchanged,
         "highlight-weekly": directives.unchanged,
@@ -110,7 +112,7 @@ class TypstOverviewDirective(SphinxDirective):
                     ":highlight-weekly: takes a group and its start date (with optional HH:MM), "
                     "like 'Week 3, 2026-11-21' or 'Week 3, 2026-11-20 18:00'"
                 )
-            node["weekly"] = (group.strip(), moment.strftime("%Y-%m-%dT%H:%M"))
+            node["weekly"] = (group.strip(), moment.strftime(_WEEKLY_FMT))
         return [node]
 
 
@@ -134,9 +136,9 @@ def _title(env, docname: str) -> str:
     return title.astext() if title is not None else docname
 
 
-def _blocks(entries: list[dict]) -> list[list[dict]]:
+def _blocks(entries: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
     """A page's entries per ``typst`` block, each in its menu order."""
-    blocks: dict[str, list[dict]] = {}
+    blocks: dict[str, list[dict[str, Any]]] = {}
     for entry in entries:
         key = entry.get("digest") or entry["uri"].split("/")[-2]
         blocks.setdefault(key, []).append(entry)
@@ -173,7 +175,7 @@ def render(app, docname: str, node: overview) -> str:
     def pathto(uri: str, resource: bool = False) -> str:
         return to_root + uri
 
-    def url(entry: dict) -> str:
+    def url(entry: dict[str, Any]) -> str:
         if entry.get("kind") == "editor":
             # The editor's Back link returns here, where the student came from.
             return _editor.link(pathto, entry["uri"], here)
@@ -225,8 +227,8 @@ def _weekly(node: overview, groups: dict[str, list[str]], docname: str) -> list[
     origin = datetime.datetime.fromisoformat(start)
     boxes = []
     for step, title in enumerate(titles[titles.index(first) :]):
-        begin = (origin + datetime.timedelta(weeks=step)).strftime("%Y-%m-%dT%H:%M")
-        end = (origin + datetime.timedelta(weeks=step + 1)).strftime("%Y-%m-%dT%H:%M")
+        begin = (origin + datetime.timedelta(weeks=step)).strftime(_WEEKLY_FMT)
+        end = (origin + datetime.timedelta(weeks=step + 1)).strftime(_WEEKLY_FMT)
         boxes.append(
             f'<section class="typst-overview-highlight" data-from="{begin}" data-until="{end}" hidden>'
             + _group(node["highlight_title"], groups[title])
@@ -242,7 +244,7 @@ def _group(title: str, cards: list[str]) -> str:
     )
 
 
-def _card(block: list[dict], url, page_title: str, page_url: str) -> str:
+def _card(block: list[dict[str, Any]], url, page_title: str, page_url: str) -> str:
     """One block: its first entry opens from the whole card; the page and the
     block's other entries are links underneath."""
     main, others = block[0], block[1:]

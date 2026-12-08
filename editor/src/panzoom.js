@@ -1,20 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Reusable pan/zoom viewport controller and minimalistic floating zoom bar.
-// Layout-scaled zoom: the content is sized wider (width = zoom * 100%) inside
-// an overflow:auto stage, so text re-renders as crisp vectors at every zoom
-// level instead of being bitmap-stretched by a transform. Panning is native
-// 2D scrolling (wheel/trackpad plus drag-to-pan via scrollLeft/scrollTop).
+// Layout-scaled zoom: sets CSS custom property --pv-zoom inside an overflow:auto
+// container-query stage so text re-renders as crisp vectors at every zoom level
+// instead of being bitmap-stretched by a transform. Panning is native 2D
+// scrolling (wheel/trackpad plus drag-to-pan via scrollLeft/scrollTop).
 
 import { $ } from './util.js';
 
-export function createPanZoom({
-  stageEl,
-  contentEl,
-  min = 1,
-  max = 3,
-  step = 0.25,
-  ignoreSelector = 'input, textarea, button',
-} = {}) {
+export function createPanZoom({ stageEl, contentEl, min = 1, max = 3, step = 0.25, ignoreSelector = 'input, textarea, button' } = {}) {
   let zoom = min;
   let suppressClickUntil = 0;
   let hovered = false;
@@ -43,20 +36,22 @@ export function createPanZoom({
     if (inBtn) inBtn.disabled = zoom >= max;
   }
 
-  // Keep the fractional scroll-anchor (default: viewport centre) stable
-  // across a zoom step so zooming does not jump to the top-left corner.
+  // Keep the fractional scroll-anchor (default: viewport centre; cursor on
+  // Ctrl+wheel) stable under the same viewport coordinate across a zoom step.
   function setZoom(nextZoom, anchor = null) {
     const target = Math.max(min, Math.min(max, Math.round(nextZoom * 100) / 100));
     const sw = stageEl.scrollWidth || 1;
     const sh = stageEl.scrollHeight || 1;
-    const ax = anchor?.x ?? (stageEl.scrollLeft + stageEl.clientWidth / 2) / sw;
-    const ay = anchor?.y ?? (stageEl.scrollTop + stageEl.clientHeight / 2) / sh;
+    const viewX = anchor?.viewX ?? stageEl.clientWidth / 2;
+    const viewY = anchor?.viewY ?? stageEl.clientHeight / 2;
+    const ax = anchor?.x ?? (stageEl.scrollLeft + viewX) / sw;
+    const ay = anchor?.y ?? (stageEl.scrollTop + viewY) / sh;
     zoom = target;
     apply();
     const nsw = stageEl.scrollWidth || 1;
     const nsh = stageEl.scrollHeight || 1;
-    stageEl.scrollLeft = ax * nsw - stageEl.clientWidth / 2;
-    stageEl.scrollTop = ay * nsh - stageEl.clientHeight / 2;
+    stageEl.scrollLeft = ax * nsw - viewX;
+    stageEl.scrollTop = ay * nsh - viewY;
   }
 
   function reset() {
@@ -98,18 +93,18 @@ export function createPanZoom({
       stageEl.scrollTop = origTop - dy;
     };
     const onEnd = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onEnd);
-      window.removeEventListener('pointercancel', onEnd);
+      globalThis.removeEventListener('pointermove', onMove);
+      globalThis.removeEventListener('pointerup', onEnd);
+      globalThis.removeEventListener('pointercancel', onEnd);
       stageEl.classList.remove('lb-pv-panning');
       if (moved) suppressClickUntil = performance.now() + 80;
     };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onEnd);
-    window.addEventListener('pointercancel', onEnd);
+    globalThis.addEventListener('pointermove', onMove);
+    globalThis.addEventListener('pointerup', onEnd);
+    globalThis.addEventListener('pointercancel', onEnd);
   });
 
-  // Ctrl/Cmd+wheel zooms (anchored at the cursor); a plain wheel/trackpad
+  // Ctrl/Cmd+wheel zooms (anchored under the cursor); a plain wheel/trackpad
   // scroll is left to the browser so the zoomed stage pans natively in 2D.
   stageEl.addEventListener(
     'wheel',
@@ -119,9 +114,13 @@ export function createPanZoom({
       const r = stageEl.getBoundingClientRect();
       const sw = stageEl.scrollWidth || 1;
       const sh = stageEl.scrollHeight || 1;
+      const viewX = e.clientX - r.left;
+      const viewY = e.clientY - r.top;
       const anchor = {
-        x: (e.clientX - r.left + stageEl.scrollLeft) / sw,
-        y: (e.clientY - r.top + stageEl.scrollTop) / sh,
+        x: (viewX + stageEl.scrollLeft) / sw,
+        y: (viewY + stageEl.scrollTop) / sh,
+        viewX,
+        viewY,
       };
       const delta = e.deltaY < 0 ? step : -step;
       setZoom(zoom + delta, anchor);
@@ -167,12 +166,7 @@ export function createPanZoom({
   };
   globalThis.addEventListener?.('keydown', onKeyDown, true);
 
-  function buildZoomBar({
-    outId = 'lbPvZoomOut',
-    resetId = 'lbPvZoomReset',
-    inId = 'lbPvZoomIn',
-    ariaLabel = 'Preview zoom',
-  } = {}) {
+  function buildZoomBar({ outId = 'lbPvZoomOut', resetId = 'lbPvZoomReset', inId = 'lbPvZoomIn', ariaLabel = 'Preview zoom' } = {}) {
     outBtn = $(
       'button',
       {
@@ -213,6 +207,10 @@ export function createPanZoom({
     return $('div', { class: 'lb-pv-zoom', role: 'group', 'aria-label': ariaLabel }, outBtn, resetBtn, inBtn);
   }
 
+  function destroy() {
+    globalThis.removeEventListener?.('keydown', onKeyDown, true);
+  }
+
   return {
     get zoom() {
       return zoom;
@@ -220,6 +218,7 @@ export function createPanZoom({
     apply,
     setZoom,
     reset,
+    destroy,
     buildZoomBar,
   };
 }

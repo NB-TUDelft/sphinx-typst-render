@@ -4,7 +4,7 @@
 // table-cell editing to composer_preview.js, Simple-mode presets to
 // composer_simple.js, and preview pan/zoom to panzoom.js.
 
-import { renderAddButtons, renderBlockCard, resizeTableBlock } from './composer_controls.js';
+import { miniIcon, renderAddButtons, renderBlockCard, resizeTableBlock } from './composer_controls.js';
 import { markPreviewSelection, previewImageGrid, renderPreviewPane } from './composer_preview.js';
 import {
   freshSimpleDrafts,
@@ -18,30 +18,33 @@ import {
 } from './composer_simple.js';
 import { askConfirm, CUSTOM_TITLE, exerciseSelect, trapFocus } from './dialogs.js';
 import { liveFont } from './hints.js';
-import { defaultImageBlock, layoutPage, MARGIN, normalizeSpec, pageSize, TITLE_MAX } from './layout.js';
+import { defaultImageBlock, layoutPage, MARGIN, normalizeSpec, pageSize, SUBTITLE_MAX, TITLE_MAX } from './layout.js';
 import { createPanZoom } from './panzoom.js';
 import { GENERAL, state } from './state.js';
 import { $ } from './util.js';
 
 const resolvedTitle = (st) => (st.titleMode === 'custom' ? st.customTitle.trim() : st.selectEl?.value || st.exercise);
 
-// In-memory per-document Add-page draft (SPEC 2). Keyed by the autosave
-// document identity so two logbooks never share a draft. The Edit-page
-// composer neither reads nor writes it. Written on dismiss without a value
-// (backdrop-click, Esc, Cancel — including a Simple "Reset to default" first,
-// which is just live state by then) and deleted on successful insert.
+// In-memory per-document Add-page draft. Keyed by a stable string document id
+// (never a PDFDocumentProxy object) so two logbooks never share a draft and old
+// PDFs are never retained. The Edit-page composer neither reads nor writes it.
+// Written on accidental dismiss (Esc or backdrop click), and discarded on
+// explicit Cancel or successful insert.
 const addDrafts = new Map();
-const addDraftKey = () => state.saveKey || state.id || state.doc || null;
+const addDraftKey = () => state.saveKey || state.id || null;
 
 function snapshotAddDraft(st) {
   return {
-    exercise: st.titleMode === 'custom' ? st.customTitle : st.exercise,
+    titleMode: st.titleMode,
+    exercise: st.exercise,
+    customTitle: st.customTitle,
     subtitle: st.subtitle,
     mode: st.mode,
     blocks: structuredClone(st.blocks),
     selected: st.selected,
     simpleKind: st.simpleKind,
     simpleIncludeText: st.simpleIncludeText,
+    simpleTableIncludeText: st.simpleTableIncludeText,
     simpleTableCount: st.simpleTableCount,
     simpleDrafts: structuredClone(st.simpleDrafts),
     advancedSnapshot: st.advancedSnapshot ? structuredClone(st.advancedSnapshot) : null,
@@ -55,13 +58,13 @@ function restoreAddDraft(st, saved) {
   if (saved.simpleDrafts) st.simpleDrafts = structuredClone(saved.simpleDrafts);
   if (typeof saved.simpleKind === 'string') st.simpleKind = saved.simpleKind;
   st.simpleIncludeText = Boolean(saved.simpleIncludeText);
+  if (typeof saved.simpleTableIncludeText === 'boolean') st.simpleTableIncludeText = saved.simpleTableIncludeText;
   if (Number.isInteger(saved.simpleTableCount)) st.simpleTableCount = Math.max(1, Math.min(3, saved.simpleTableCount));
   st.advancedSnapshot = saved.advancedSnapshot ? structuredClone(saved.advancedSnapshot) : null;
   st.simpleOverride = Boolean(saved.simpleOverride);
   if (typeof saved.subtitle === 'string') st.subtitle = saved.subtitle;
-  st.selected = st.blocks.length
-    ? Math.max(0, Math.min(Number.isInteger(saved.selected) ? saved.selected : 0, st.blocks.length - 1))
-    : -1;
+  const savedIdx = Number.isInteger(saved.selected) ? saved.selected : 0;
+  st.selected = st.blocks.length ? Math.max(0, Math.min(savedIdx, st.blocks.length - 1)) : -1;
 }
 
 function updateBlock(st, ctx, index, patch, fullRender = true) {
@@ -110,15 +113,37 @@ function addBlock(st, ctx, block) {
   renderCompose(st, ctx);
 }
 
+function resetAdvancedBlocks(st, ctx) {
+  st.blocks = [];
+  st.selected = -1;
+  st.simpleOverride = false;
+  st.advancedSnapshot = null;
+  renderCompose(st, ctx);
+}
+
 function renderControlsPane(st, ctx) {
   if (st.mode === 'simple') {
     renderSimpleControls(st, ctx);
     return;
   }
+  const clearBtn = $(
+    'button',
+    {
+      id: 'lbAdvClear',
+      type: 'button',
+      class: 'lb-simple-clear',
+      title: 'Clear all blocks',
+      onclick: () => resetAdvancedBlocks(st, ctx),
+    },
+    miniIcon('reset'),
+    $('span', {}, 'Reset'),
+  );
+  if (!st.blocks.length) clearBtn.disabled = true;
+  const bar = $('div', { class: 'lb-adv-bar' }, $('span', { class: 'lb-adv-bar-label' }, 'Blocks'), clearBtn);
   const body = st.blocks.length
     ? $('div', { class: 'lb-block-list' }, ...st.blocks.map((b, i) => renderBlockCard(ctx, b, i)))
     : $('p', { class: 'lb-empty-blocks' }, 'No blocks yet. Add a Text, Images, or Table block above.');
-  st.controlsEl.replaceChildren(renderAddButtons(ctx), body);
+  st.controlsEl.replaceChildren(bar, renderAddButtons(ctx), body);
 }
 
 function submitBlockReason(st) {
@@ -178,8 +203,10 @@ function renderCompose(st, ctx, focusSel = null) {
   const prevEl = st.dlg?.contains(document.activeElement) ? document.activeElement : null;
   const prevFocusId = prevEl?.id || '';
   st.checking = false;
+  st.titleEl.textContent = st.isEdit ? `Edit page ${st.pageNumber}` : 'Add page';
   st.modeWrapEl.replaceChildren(renderModeSwitch(st, ctx));
   st.dlg.classList.remove('lb-check-mode');
+  st.headEl.hidden = false;
   st.topRowEl.hidden = false;
   st.controlsEl.hidden = false;
   st.actionsEl.hidden = false;
@@ -206,7 +233,7 @@ function renderCompose(st, ctx, focusSel = null) {
   );
   st.okBtn = okBtn;
   syncOkButton(st);
-  st.actionsEl.replaceChildren($('button', { id: 'lbAddCancel', type: 'button', class: 'lb-btn', onclick: () => st.close(null) }, 'Cancel'), okBtn);
+  st.actionsEl.replaceChildren($('button', { id: 'lbAddCancel', type: 'button', class: 'lb-btn', onclick: () => st.close(null, { discardDraft: true }) }, 'Cancel'), okBtn);
   st.chkBarEl.replaceChildren();
 
   const target =
@@ -220,6 +247,7 @@ function renderCheck(st, ctx) {
   st.checking = true;
   st.panZoom.reset();
   st.dlg.classList.add('lb-check-mode');
+  st.headEl.hidden = true;
   st.topRowEl.hidden = true;
   st.controlsEl.hidden = true;
   st.actionsEl.hidden = true;
@@ -258,14 +286,20 @@ function applyHeaderInput(st, ctx, input, key) {
   syncOkButton(st);
 }
 
-function buildHeaderRow(st, ctx, initialTitle) {
-  const select = exerciseSelect(initialTitle, { allowCustom: true });
+function buildHeaderRow(st, ctx, initialTitle, savedDraft = null) {
+  const wantCustom = savedDraft?.titleMode === 'custom';
+  const select = exerciseSelect(wantCustom ? CUSTOM_TITLE : initialTitle, { allowCustom: true });
   select.id = 'lbAddExercise';
   select.setAttribute('aria-label', 'Page title');
   st.selectEl = select;
-  st.titleMode = select.value === CUSTOM_TITLE ? 'custom' : 'premade';
-  st.customTitle = st.titleMode === 'custom' ? initialTitle : '';
-  if (st.titleMode === 'premade') st.exercise = select.value;
+  st.titleMode = wantCustom || select.value === CUSTOM_TITLE ? 'custom' : 'premade';
+  if (st.titleMode === 'custom') {
+    select.value = CUSTOM_TITLE;
+    st.customTitle = wantCustom ? savedDraft.customTitle || '' : initialTitle;
+  } else {
+    st.customTitle = '';
+    st.exercise = select.value;
+  }
 
   const customInput = $('input', {
     id: 'lbAddTitleCustom',
@@ -290,7 +324,24 @@ function buildHeaderRow(st, ctx, initialTitle) {
     if (st.titleMode === 'custom') customInput.focus();
   });
 
-  return $('div', { class: 'lb-add-topbar' }, $('div', { class: 'lb-add-title' }, select, customInput), st.modeWrapEl);
+  const subInput = $('input', {
+    id: 'lbAddSubtitle',
+    type: 'text',
+    class: 'lb-text-input',
+    maxlength: String(SUBTITLE_MAX),
+    autocomplete: 'off',
+    value: st.subtitle,
+    placeholder: 'Optional subtitle',
+    'aria-label': 'Page subtitle',
+  });
+  subInput.addEventListener('input', () => applyHeaderInput(st, ctx, subInput, 'subtitle'));
+
+  return $(
+    'div',
+    { class: 'lb-add-meta' },
+    $('div', { class: 'lb-field lb-add-title' }, $('label', { for: 'lbAddExercise' }, 'Page title'), select, customInput),
+    $('label', { class: 'lb-field lb-add-subtitle' }, $('span', {}, 'Subtitle (optional)'), subInput),
+  );
 }
 
 function createComposerContext(st) {
@@ -354,6 +405,7 @@ export function askAddPage({ preselect, initial = null, pageNumber = null, check
       advancedSnapshot: null,
       simpleKind: 'text',
       simpleIncludeText: false,
+      simpleTableIncludeText: true,
       simpleTableCount: 1,
       simpleDrafts: null,
       isEdit,
@@ -368,6 +420,8 @@ export function askAddPage({ preselect, initial = null, pageNumber = null, check
       close: null,
       dlg: null,
       okBtn: null,
+      titleEl: $('h2', {}, isEdit ? `Edit page ${pageNumber}` : 'Add page'),
+      headEl: null,
       modeWrapEl: $('div', { class: 'lb-add-mode-wrap' }),
       topRowEl: null,
       controlsEl: $('div', { class: 'lb-add-controls' }),
@@ -386,7 +440,8 @@ export function askAddPage({ preselect, initial = null, pageNumber = null, check
     };
 
     const ctx = createComposerContext(st);
-    st.topRowEl = buildHeaderRow(st, ctx, initialTitle);
+    st.headEl = $('div', { class: 'lb-add-head' }, st.titleEl, st.modeWrapEl);
+    st.topRowEl = buildHeaderRow(st, ctx, initialTitle, savedDraft);
     st.simpleDrafts = freshSimpleDrafts(ctx);
     if (savedDraft) restoreAddDraft(st, savedDraft);
     if (isEdit && openInSimple) {
@@ -399,7 +454,7 @@ export function askAddPage({ preselect, initial = null, pageNumber = null, check
     const zoomBar = st.panZoom.buildZoomBar();
     st.previewEl = $('div', { class: 'lb-add-preview-wrap' }, zoomBar, st.chkHeadEl, st.previewStageEl, st.capEl, st.chkBarEl);
     const body = $('div', { class: 'lb-add-body' }, st.controlsEl, st.previewEl);
-    const scroll = $('div', { class: 'lb-add-scroll' }, st.topRowEl, body);
+    const scroll = $('div', { class: 'lb-add-scroll' }, st.headEl, st.topRowEl, body);
     st.dlg = $('div', { class: 'lb-modal lb-add-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': isEdit ? 'Edit page' : 'Add page', tabindex: '-1' }, scroll, st.actionsEl);
 
     // Backdrop dismiss only when the press started on the backdrop itself, so a
@@ -434,13 +489,14 @@ export function askAddPage({ preselect, initial = null, pageNumber = null, check
     };
     document.addEventListener('keydown', onKey, true);
 
-    st.close = (val) => {
+    st.close = (val, { discardDraft = false } = {}) => {
       if (st.closed) return;
       st.closed = true;
       if (!isEdit && draftKey !== null) {
-        if (val?.blocks?.length) addDrafts.delete(draftKey);
+        if (discardDraft || val?.blocks?.length) addDrafts.delete(draftKey);
         else if (!val) addDrafts.set(draftKey, snapshotAddDraft(st));
       }
+      st.panZoom?.destroy?.();
       document.removeEventListener('keydown', onKey, true);
       overlay.remove();
       prev?.focus?.();

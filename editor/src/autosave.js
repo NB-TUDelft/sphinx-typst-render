@@ -17,6 +17,11 @@ let lastWriteLength = 0;
 
 const savedAtLabel = (stamp) => `Saved in this browser ${new Date(stamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
 
+export function resetSaveTracker() {
+  lastWriteTime = null;
+  lastWriteLength = 0;
+}
+
 export function restoreActiveSaveBadge() {
   setSaveBadge(lastWriteTime ? savedAtLabel(lastWriteTime) : 'Autosave on', 'ok');
 }
@@ -138,25 +143,28 @@ async function restoreSaved(id, rec, doc, quiet = false) {
 // Opens the shared save when it holds newer work than this tab wrote or opened:
 // a newer timestamp, or the same stamp with different bytes. Silent (no toast),
 // so a tab that takes focus just carries on with the other tab's work.
+// Returns 'adopted' when loaded, 'current' when already up to date, or
+// 'deferred' when this tab is busy or reopening failed (caller must not take
+// ownership yet, to avoid overwriting newer work).
 export async function adoptNewerSave() {
   const id = state.saveKey;
-  if (!id || !state.doc || state.restorePending || state.busy || state.reopening) return false;
+  if (!id || !state.doc || state.restorePending || state.busy || state.reopening) return 'deferred';
   const rec = await idb.get(id).catch(() => null);
-  if (!hasBytes(rec)) return false;
+  if (!hasBytes(rec)) return 'current';
   const newer = !lastWriteTime || String(rec.time) > String(lastWriteTime);
   const sameStampChanged = !!lastWriteTime && String(rec.time) === String(lastWriteTime) && rec.bytes.length !== lastWriteLength;
-  if (!newer && !sameStampChanged) return false;
+  if (!newer && !sameStampChanged) return 'current';
   try {
     state.onTransformStart?.();
     await reopen(rec.bytes);
   } catch (err) {
     console.warn('[typst-editor] could not adopt the newer save', err);
-    return false;
+    return 'deferred';
   }
   lastWriteTime = rec.time;
   lastWriteLength = rec.bytes.length;
   state.lastHash = null; // the adopted work is new to this tab: let autosave record it
-  return true;
+  return 'adopted';
 }
 
 // Opens saved bytes again and says how it went.

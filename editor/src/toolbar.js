@@ -9,7 +9,7 @@ import { pageEditability } from './page_format.js';
 import { addPage, deleteCurrentPage, editCurrentPage } from './pages.js';
 import { buildSidebar, setSidebar, side } from './sidebar.js';
 import { app, state, ui } from './state.js';
-import { bindBadge } from './status.js';
+import { bindBadge, syncBadgeA11y } from './status.js';
 import { idb, PREV, saveKeyOf } from './storage.js';
 import { $, svgIcon, toast } from './util.js';
 
@@ -120,7 +120,7 @@ export function buildBar() {
   ui.del = btn('lbDeletePage', 'Delete this page', 'trash', deleteCurrentPage, { cls: 'lb-danger-ghost', text: 'Delete page' });
   const pages = $('div', { class: 'lb-group', role: 'group', 'aria-label': 'Add or edit pages' }, btn('lbAddPage', 'Add a page at the end', 'addPage', addPage, { text: 'Add page' }), ui.edit, ui.del);
 
-  const badge = $('span', { id: 'lbSaveBadge', class: 'lb-status', role: 'status', tabindex: '0' }, '');
+  const badge = $('span', { id: 'lbSaveBadge', class: 'lb-status', role: 'status' }, '');
   bindBadge(badge);
   ui.exportBtn = btn('lbExport', 'Export PDF to hand in', 'export', exportPdf, { cls: 'lb-export', text: 'Export PDF' });
   ui.menu = $('div', { class: 'lb-menu', role: 'menu', hidden: '' });
@@ -185,10 +185,10 @@ export function buildBar() {
     { cls: 'lb-privacy' },
   );
   shieldBtn.setAttribute('aria-haspopup', 'menu');
-  const right = $('div', { class: 'lb-right' }, ui.exportBtn, $('div', { class: 'lb-menu-wrap' }, moreBtn, ui.menu), $('div', { class: 'lb-menu-wrap' }, shieldBtn, ui.pmenu));
+  const right = $('div', { class: 'lb-right' }, badge, ui.exportBtn, $('div', { class: 'lb-menu-wrap' }, moreBtn, ui.menu), $('div', { class: 'lb-menu-wrap' }, shieldBtn, ui.pmenu));
 
   ui.sideBtn = btn('lbSidebar', 'Show or hide the page overview', 'pages', () => setSidebar(!side.open), { cls: 'lb-side-btn' });
-  const bar = $('header', { id: 'lbBar' }, $('div', { class: 'lb-row' }, ui.sideBtn, ui.title, nav, zoom, tools, pages, badge, right));
+  const bar = $('header', { id: 'lbBar' }, $('div', { class: 'lb-row' }, ui.sideBtn, ui.title, nav, zoom, tools, pages, right));
   document.body.prepend(bar);
   document.body.classList.add('lb-custom');
   // pdf.js lays out the pages below var(--toolbar-height): make that our bar's height.
@@ -215,15 +215,16 @@ export function buildBar() {
       if (!wraps()) break;
       bar.classList.add(s);
     }
+    syncBadgeA11y();
   };
   let compactFrame = 0;
   const recompact = () => {
     cancelAnimationFrame(compactFrame);
     compactFrame = requestAnimationFrame(compact);
   };
-  window.addEventListener('resize', recompact);
+  globalThis.addEventListener('resize', recompact);
   new MutationObserver(recompact).observe(row, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['hidden'] });
-  document.fonts?.ready?.then(recompact);
+  void document.fonts?.ready?.then(recompact);
   recompact();
   buildSidebar();
   document.addEventListener('click', (e) => {

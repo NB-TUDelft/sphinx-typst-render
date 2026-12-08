@@ -417,9 +417,10 @@ async function documentPageSize() {
     const doc = app().pdfDocument;
     const n = doc.numPages || 0;
     if (!n) return pageSize();
+    const pages = await Promise.all(Array.from({ length: n }, (_, i) => doc.getPage(i + 1)));
     const counts = new Map();
-    for (let i = 1; i <= n; i++) {
-      const [x0, y0, x1, y1] = (await doc.getPage(i)).view;
+    for (const p of pages) {
+      const [x0, y0, x1, y1] = p.view;
       const s = pageSize(x1 - x0, y1 - y0);
       const key = `${Math.round(s.width)}x${Math.round(s.height)}`;
       const entry = counts.get(key);
@@ -448,9 +449,16 @@ async function insertPage(spec, size) {
 
 let modalBusy = false;
 
-export async function addPage() {
-  if (state.busy || modalBusy || document.querySelector('.lb-modal')) return;
+async function acquireModal() {
+  if (modalBusy || document.querySelector('.lb-modal') || document.body.classList.contains('lb-busy')) return false;
   modalBusy = true;
+  const ready = !state.busy || (await whenIdle(2000));
+  if (!ready) modalBusy = false;
+  return ready;
+}
+
+export async function addPage() {
+  if (!(await acquireModal())) return;
   let spec = null;
   let size = null;
   try {
@@ -466,22 +474,23 @@ export async function addPage() {
 }
 
 export async function editCurrentPage() {
-  if (state.busy || modalBusy || document.querySelector('.lb-modal')) return;
-  const a = app();
-  const n = a.pdfViewer.currentPageNumber;
-  const pageIndex = n - 1;
-  const info = state.pageInfo[pageIndex];
-  if (!info?.added) return;
-  const ed = pageEditability(info);
-  if (!ed.editable) {
-    toast(ed.reason, 6000);
-    return;
-  }
-
-  modalBusy = true;
+  if (!(await acquireModal())) return;
   let beforeBytes;
   let newSpec = null;
+  let n;
+  let pageIndex;
+  let info;
   try {
+    const a = app();
+    n = a.pdfViewer.currentPageNumber;
+    pageIndex = n - 1;
+    info = state.pageInfo[pageIndex];
+    if (!info?.added) return;
+    const ed = pageEditability(info);
+    if (!ed.editable) {
+      toast(ed.reason, 6000);
+      return;
+    }
     finishEditing(true);
     beforeBytes = await documentBytes(a.pdfDocument);
     let data;
@@ -534,13 +543,14 @@ export async function editCurrentPage() {
 }
 
 export async function deleteCurrentPage() {
-  if (state.busy || modalBusy || document.querySelector('.lb-modal')) return;
-  const n = app().pdfViewer.currentPageNumber;
-  const info = state.pageInfo[n - 1];
-  if (!info?.added) return;
-  modalBusy = true;
+  if (!(await acquireModal())) return;
   let confirmed = false;
+  let n;
+  let info;
   try {
+    n = app().pdfViewer.currentPageNumber;
+    info = state.pageInfo[n - 1];
+    if (!info?.added) return;
     confirmed = await askConfirm(`Delete page ${n}?`, 'This page and everything on it will be removed.', 'Delete page');
   } finally {
     modalBusy = false;

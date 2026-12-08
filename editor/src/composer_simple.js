@@ -5,10 +5,11 @@
 
 import { miniIcon, renderCheckRow, renderImageGridPicker, renderLabelInput, renderTableControls, resizeTableBlock } from './composer_controls.js';
 import { askConfirm } from './dialogs.js';
-import { cleanHeightFrac, defaultImageBlock, defaultTableBlock, defaultTextBlock, maxTableCols } from './layout.js';
+import { cleanHeightFrac, defaultImageBlock, defaultTableBlock, defaultTextBlock, maxTableCols, nextBlockId } from './layout.js';
 import { $ } from './util.js';
 
-function makeDefaultSimpleTable(ctx, id, existingTables = []) {
+function makeDefaultSimpleTable(ctx, existingTables = [], usedBlocks = existingTables) {
+  const id = nextBlockId(usedBlocks);
   const cols = Math.min(3, maxTableCols(ctx.contentW()));
   for (let rows = 4; rows >= 1; rows--) {
     const cand = defaultTableBlock({ id, cols, rows, numbered: false });
@@ -21,7 +22,7 @@ function setSimpleTableCount(st, ctx, count) {
   const nextCount = Math.max(1, Math.min(3, count));
   const tables = [...st.simpleDrafts.tables];
   while (tables.length < nextCount) {
-    tables.push(makeDefaultSimpleTable(ctx, String(tables.length), tables));
+    tables.push(makeDefaultSimpleTable(ctx, tables, [...tables, st.simpleDrafts.tableNotes]));
   }
   if (!ctx.canFit(tables.slice(0, nextCount))) return;
   st.simpleDrafts.tables = tables;
@@ -34,7 +35,7 @@ function canFitSimpleTableCount(st, ctx, count) {
   if (count <= st.simpleTableCount) return true;
   const tables = [...st.simpleDrafts.tables];
   while (tables.length < count) {
-    tables.push(makeDefaultSimpleTable(ctx, String(tables.length), tables));
+    tables.push(makeDefaultSimpleTable(ctx, tables, [...tables, st.simpleDrafts.tableNotes]));
   }
   return ctx.canFit(tables.slice(0, count));
 }
@@ -51,8 +52,7 @@ export const SIMPLE_PRESETS = [
     reset: (st) => {
       st.simpleDrafts.text = defaultTextBlock({ id: st.simpleDrafts.text.id, label: '', size: 'md' });
     },
-    renderControls: (st, ctx) =>
-      $('div', { class: 'lb-simple-fields' }, renderLabelInput(ctx, st.simpleDrafts.text, 0, 'e.g. Observations, Calculations')),
+    renderControls: (st, ctx) => $('div', { class: 'lb-simple-fields' }, renderLabelInput(ctx, st.simpleDrafts.text, 0, 'e.g. Observations, Calculations')),
   },
   {
     id: 'image',
@@ -82,18 +82,21 @@ export const SIMPLE_PRESETS = [
         title: 'Include text box',
         checked: st.simpleIncludeText,
         enabled: canAddNotes,
+        disabledTitle: 'No room for a text box on this page.',
         onChange: (checked) => {
           st.simpleIncludeText = checked;
           syncSimpleBlocks(st, ctx);
           ctx.onRenderCompose();
         },
       });
+      const notesLabel = st.simpleIncludeText ? renderLabelInput(ctx, st.simpleDrafts.imageNotes, 1, 'e.g. Notes', 'lbSimpleImageNotesLabel', 'Text box title (optional)') : null;
       return $(
         'div',
         { class: 'lb-simple-fields' },
         renderImageGridPicker(ctx, block, 0, { ariaLabel: 'Images on this page' }),
         renderLabelInput(ctx, block, 0, 'e.g. Setup photos'),
         notesRow,
+        notesLabel,
       );
     },
   },
@@ -103,23 +106,22 @@ export const SIMPLE_PRESETS = [
     label: 'Table',
     icon: 'table',
     panelTitle: 'Table page',
-    // 1-3 unnumbered tables followed by an auto-fill md text box (or 2-3 tables filling the page).
+    // 1-3 unnumbered tables, optionally followed by a medium text box.
     matches: (blocks) => {
       const lastIsMdText = blocks.at(-1)?.type === 'text' && blocks.at(-1).size === 'md';
       const tbls = lastIsMdText ? blocks.slice(0, -1) : blocks;
-      if (tbls.length >= 1 && tbls.length <= 3 && tbls.every((b) => b.type === 'table' && !b.numbered)) {
-        return lastIsMdText || tbls.length >= 2;
-      }
-      return false;
+      return tbls.length >= 1 && tbls.length <= 3 && tbls.every((b) => b.type === 'table' && !b.numbered);
     },
     build: (st, ctx) => {
       const tables = st.simpleDrafts.tables.slice(0, st.simpleTableCount);
+      if (!st.simpleTableIncludeText) return tables;
       const withNotes = [...tables, st.simpleDrafts.tableNotes];
       return ctx.canFit(withNotes) ? withNotes : tables;
     },
     reset: (st, ctx) => {
       const cols = Math.min(3, maxTableCols(ctx.contentW()));
       st.simpleTableCount = 1;
+      st.simpleTableIncludeText = true;
       st.simpleDrafts.tables = [defaultTableBlock({ id: '0', cols, rows: 4, numbered: false })];
       st.simpleDrafts.tableNotes = defaultTextBlock({ id: '3', label: '', size: 'md' });
     },
@@ -156,12 +158,10 @@ export const SIMPLE_PRESETS = [
         const tbl = st.simpleDrafts.tables[i];
         const suffix = i === 0 ? '' : `_${i + 1}`;
         const canFitPatch = (patch) => {
-          const candTables = st.simpleDrafts.tables
-            .slice(0, st.simpleTableCount)
-            .map((t, ti) => (ti === i ? resizeTableBlock(t, patch) : t));
+          const candTables = st.simpleDrafts.tables.slice(0, st.simpleTableCount).map((t, ti) => (ti === i ? resizeTableBlock(t, patch) : t));
           return ctx.canFit(candTables);
         };
-        const body = renderTableControls(ctx, tbl, i, { showNumbered: false, idSuffix: suffix, canFitPatch });
+        const body = renderTableControls(ctx, tbl, i, { showNumbered: false, showHint: false, idSuffix: suffix, canFitPatch });
         if (st.simpleTableCount > 1) {
           sections.push($('div', { class: 'lb-simple-table-sec' }, $('div', { class: 'lb-simple-table-title' }, `Table ${i + 1}`), body));
         } else {
@@ -169,7 +169,28 @@ export const SIMPLE_PRESETS = [
         }
       }
 
-      return $('div', { class: 'lb-simple-table-wrap' }, countBar, ...sections);
+      const activeTables = st.simpleDrafts.tables.slice(0, st.simpleTableCount);
+      const canAddTableNotes = ctx.canFit([...activeTables, st.simpleDrafts.tableNotes]);
+      const hasTableNotes = st.simpleTableIncludeText && canAddTableNotes;
+      const notesFoot = $(
+        'div',
+        { class: 'lb-simple-table-foot' },
+        renderCheckRow({
+          id: 'lbSimpleTableIncludeText',
+          title: 'Include text box below',
+          checked: hasTableNotes,
+          enabled: canAddTableNotes,
+          disabledTitle: 'No room for a text box below these tables.',
+          onChange: (checked) => {
+            st.simpleTableIncludeText = checked;
+            syncSimpleBlocks(st, ctx);
+            ctx.onRenderCompose();
+          },
+        }),
+        $('p', { class: 'lb-sub-hint' }, 'Click any cell on the preview to type a fixed heading or label. Blank cells stay fillable.'),
+      );
+
+      return $('div', { class: 'lb-simple-table-wrap' }, countBar, ...sections, notesFoot);
     },
   },
 ];
@@ -199,20 +220,32 @@ export function seedSimpleFromBlocks(st, blocks, ctx) {
   const allTables = blocks.filter((b) => b.type === 'table').slice(0, 3);
 
   if (firstText) drafts.text = defaultTextBlock({ ...firstText, size: 'md' });
-  if (firstImg) drafts.image = defaultImageBlock({ ...firstImg, heightFrac: null });
+  if (firstImg) {
+    drafts.image = defaultImageBlock({ ...firstImg, heightFrac: null });
+    if (drafts.imageNotes.id === drafts.image.id) {
+      drafts.imageNotes = defaultTextBlock({ ...drafts.imageNotes, id: nextBlockId([drafts.image]) });
+    }
+  }
   if (allTables.length) {
-    drafts.tables = allTables.map((t, i) => ({ ...structuredClone(t), id: String(i), numbered: false }));
+    // Preserve each table's existing block id so Edit-page field bindings stay intact.
+    drafts.tables = allTables.map((t) => ({ ...structuredClone(t), numbered: false }));
   }
 
   const imgWithNotes = blocks.length === 2 && blocks[0].type === 'image' && blocks[1].type === 'text';
   if (imgWithNotes) drafts.imageNotes = defaultTextBlock({ ...blocks[1], size: 'sm' });
 
   const trailingTableText = allTables.length > 0 && blocks.at(-1)?.type === 'text';
-  if (trailingTableText) drafts.tableNotes = defaultTextBlock({ ...blocks.at(-1), id: '3', size: 'md' });
+  if (trailingTableText) {
+    // Preserve the trailing text block's id so Edit-page notes are not lost.
+    drafts.tableNotes = defaultTextBlock({ ...blocks.at(-1), size: 'md' });
+  } else if (allTables.some((t) => t.id === drafts.tableNotes.id)) {
+    drafts.tableNotes = defaultTextBlock({ ...drafts.tableNotes, id: nextBlockId(drafts.tables) });
+  }
 
   st.simpleDrafts = drafts;
   st.simpleKind = blocks[0]?.type || 'text';
   st.simpleIncludeText = imgWithNotes;
+  st.simpleTableIncludeText = allTables.length > 0 ? trailingTableText : true;
   st.simpleTableCount = Math.max(1, Math.min(3, allTables.length || 1));
 }
 
@@ -228,6 +261,7 @@ export function syncSimpleDraftFromBlock(st, index, merged) {
   else if (st.simpleKind === 'image' && index === 0) st.simpleDrafts.image = merged;
   else if (st.simpleKind === 'image' && index === 1) st.simpleDrafts.imageNotes = merged;
   else if (st.simpleKind === 'table' && index < st.simpleTableCount) st.simpleDrafts.tables[index] = merged;
+  else if (st.simpleKind === 'table' && index === st.simpleTableCount) st.simpleDrafts.tableNotes = merged;
 }
 
 // Handles Simple-mode table updates where growing a table may drop the auto-fill text box.
@@ -278,7 +312,6 @@ export async function switchMode(st, nextMode, ctx) {
 }
 
 export function renderModeSwitch(st, ctx) {
-  const toggle = () => void switchMode(st, st.mode === 'simple' ? 'advanced' : 'simple', ctx);
   const mk = (id, mode, label) =>
     $(
       'button',
@@ -287,7 +320,7 @@ export function renderModeSwitch(st, ctx) {
         type: 'button',
         class: `lb-mode-btn${st.mode === mode ? ' lb-on' : ''}`,
         'aria-pressed': String(st.mode === mode),
-        onclick: toggle,
+        onclick: () => void switchMode(st, mode, ctx),
       },
       label,
     );
@@ -297,7 +330,6 @@ export function renderModeSwitch(st, ctx) {
       class: 'lb-mode-switch',
       role: 'group',
       'aria-label': 'Composer mode',
-      title: 'Click to switch between Simple and Advanced mode',
     },
     mk('lbModeSimple', 'simple', 'Simple'),
     mk('lbModeAdvanced', 'advanced', 'Advanced'),
@@ -348,17 +380,9 @@ export function renderSimpleControls(st, ctx) {
     $('span', {}, 'Reset to default'),
   );
 
-  const panel = $(
-    'div',
-    { class: 'lb-simple-panel' },
-    $('div', { class: 'lb-simple-panel-head' }, $('span', {}, activePreset.panelTitle), clearBtn),
-    activePreset.renderControls(st, ctx),
-  );
+  const panel = $('div', { class: 'lb-simple-panel' }, $('div', { class: 'lb-simple-panel-head' }, $('span', {}, activePreset.panelTitle), clearBtn), activePreset.renderControls(st, ctx));
 
-  const note =
-    st.simpleOverride && st.advancedSnapshot
-      ? $('p', { class: 'lb-simple-stash-note' }, 'Your Advanced layout is saved — switch back to Advanced anytime to restore it.')
-      : null;
+  const note = st.simpleOverride && st.advancedSnapshot ? $('p', { class: 'lb-simple-stash-note' }, 'Your Advanced layout is saved — switch back to Advanced anytime to restore it.') : null;
 
   st.controlsEl.replaceChildren(...[cardRow, panel, note].filter(Boolean));
 }

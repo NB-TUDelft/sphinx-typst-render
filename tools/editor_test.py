@@ -24,7 +24,6 @@ import http.server
 import io
 import json
 import os
-import shutil
 import struct
 import sys
 import tempfile
@@ -51,19 +50,20 @@ LOGBOOK_FIELDS = "/LogbookFields"  # what the export records, in its Info dict
 PDF_ACROFORM, PDF_ANNOTS, PDF_LAYOUT = "/AcroForm", "/Annots", "/LogbookPageLayout"
 CONFIRM_OK, ADD_PAGE_OK, ADD_CONFIRM = "#lbConfirmOk", "#lbAddOk", "#lbAddConfirm"
 SEL_ADD_PAGE, SEL_EDIT_PAGE = "#lbAddPage", "#lbEditPage"
-SEL_MODE_SIMPLE, SEL_MODE_ADVANCED = "#lbModeSimple", "#lbModeAdvanced"
+SEL_MODE_SIMPLE, SEL_MODE_ADVANCED, SEL_ADV_CLEAR = "#lbModeSimple", "#lbModeAdvanced", "#lbAdvClear"
 SEL_SIMPLE_TEXT, SEL_SIMPLE_IMAGE, SEL_SIMPLE_TABLE = "#lbSimpleCardText", "#lbSimpleCardImage", "#lbSimpleCardTable"
+SEL_SIMPLE_TBL_TEXT = "#lbSimpleTableIncludeText"
 SEL_UNDO, SEL_UNDO_BTN, SEL_UNDO_CLOSE = "#lbEditUndo", "#lbEditUndoBtn", "#lbEditUndoClose"
 SEL_ADD_TEXT, SEL_ADD_IMAGE, SEL_ADD_TABLE = "#lbAddBlockText", "#lbAddBlockImage", "#lbAddBlockTable"
-SEL_TITLE_SELECT, SEL_TITLE_CUSTOM = "#lbAddExercise", "#lbAddTitleCustom"
+SEL_TITLE_SELECT, SEL_TITLE_CUSTOM, SEL_SUBTITLE = "#lbAddExercise", "#lbAddTitleCustom", "#lbAddSubtitle"
 SEL_BLOCK_LABEL, SEL_TEXT_SM = "#lbBlockLabel", "#lbTextSize_sm"
 SEL_CARD0_REMOVE = '.lb-block-card[data-block-index="0"] [data-act="remove"]'
 CUSTOM_TITLE_OPT = "__lb_custom__"
 SEL_GRID_2X1, SEL_GRID_2X2 = "#lbGrid_2x1", "#lbGrid_2x2"
 SEL_ROWS_DEC, SEL_ROWS_INC = "#lbTableRowsDec", "#lbTableRowsInc"
-SEL_TOOL_SELECT, SEL_PAGE_NUM = "#lbToolSelect", "#lbPageNumber"
+SEL_TOOL_SELECT, SEL_TOOL_DRAW, SEL_PAGE_NUM = "#lbToolSelect", "#lbToolDraw", "#lbPageNumber"
 SEL_MORE, SEL_MENU_SAVE, SEL_WELCOME = "#lbMore", "#lbMenuSave", "#lbWelcomeStart"
-SEL_RESTORE, SEL_TOAST = ".lb-restore", ".lb-toast"
+SEL_RESTORE, SEL_TOAST, SEL_BAR_NAME, SEL_TAB_NOTE = ".lb-restore", ".lb-toast", ".lb-name", ".lb-tab-note"
 SEL_UPDATE, SEL_UPDATE_RELOAD, SEL_UPDATE_CLOSE = "#lbUpdate", "#lbUpdateReload", "#lbUpdateClose"
 SEL_NAME_FIELD = '[name="name"]'
 SEL_T0_H0 = '.lb-pv-table[data-block-index="0"] .lb-pv-hcell[data-c="0"] .lb-pv-input'
@@ -86,6 +86,8 @@ CHECK_UPDATE_JS = "window.typstRenderEditor.checkForUpdate()"
 CHECK_UPDATE_FAST_JS = "window.typstRenderEditor.checkForUpdate({ idleMs: 100 })"
 CLOSE_UPDATE_JS = "document.getElementById('lbUpdateClose')?.click()"
 BODY_TEXT_JS = "document.body.innerText"
+BADGE_TEXT_JS = "document.getElementById('lbSaveBadge')?.textContent"
+OTHER_TAB_LABEL = "another tab"
 STORE = "typst-render-editor"  # the default storage name
 OLD_SAVE, NEW_SAVE = "2026-01-01T00:00:00.000Z", "2026-02-01T00:00:00.000Z"
 
@@ -270,20 +272,155 @@ class Coverage:
 
 
 def open_advanced_add_page(pg, clear=True):
-    """Open Add page, switch from Simple to Advanced mode, and optionally clear the default Text block."""
+    """Open Add page, switch from Simple to Advanced mode, and optionally clear blocks."""
     pg.click(SEL_ADD_PAGE)
     pg.wait_for_selector(SEL_MODE_ADVANCED, state="visible")
-    # Since v1.2.0 a cancelled composer is restored on reopen. Both mode buttons
-    # toggle, so only switch when Simple is still active: clicking Advanced while
-    # already there would switch back to Simple behind a confirm dialog.
-    if not pg.evaluate("document.getElementById('lbModeAdvanced')?.classList.contains('lb-on') === true"):
-        pg.click(SEL_MODE_ADVANCED)
+    pg.click(SEL_MODE_ADVANCED)
     pg.wait_for_selector(SEL_ADD_TEXT, state="visible")
-    if clear:
-        for _ in range(12):
-            if pg.locator(SEL_CARD0_REMOVE).count() == 0:
-                break
-            pg.click(SEL_CARD0_REMOVE)
+    if clear and pg.locator(f"{SEL_ADV_CLEAR}:not(:disabled)").count() > 0:
+        pg.click(SEL_ADV_CLEAR)
+
+
+def _make_recorder(states):
+    def record(name, ok, note=""):
+        status = "PASS" if ok else "FAIL"
+        states.append((name, status, note))
+        print(f"[{status}] {name}: {note}", flush=True)
+
+    return record
+
+
+def _check_restore_after_reload(pg, cov, record, snap, short_answer, console_errors):
+    """Checks 15-16: saved work restores after reload, restore bar sizing/dismissal, no reopen errors."""
+    set_field(pg, "name", short_answer + "!")
+    pg.evaluate("window.typstRenderEditor.autosaveNow(true).then(() => true)")
+    cov.save()
+    pg.reload()
+    wait_editor(pg)
+    pg.wait_for_selector("#lbRestoreClose", state="attached", timeout=30000)
+    record(
+        "15_saved_work_restored_by_itself",
+        field_value(pg, "name") == short_answer + "!",
+        f"name={field_value(pg, 'name')!r}",
+    )
+    bar = pg.evaluate("""() => {
+        const el = document.querySelector('.lb-restore');
+        const btn = document.getElementById('lbRestoreNo');
+        const x = document.getElementById('lbRestoreClose');
+        return { font: getComputedStyle(el).fontSize, btn: btn.offsetHeight, x: x.offsetHeight,
+                 import: !!document.getElementById('lbRestoreImport') };
+    }""")
+    record(
+        "15_restore_bar_normal_size",
+        bar["font"] == "13px" and bar["btn"] == 34 and bar["x"] <= 22 and bar["import"],
+        str(bar),
+    )
+    snap(pg, "03_restore_bar")
+    pg.click("#lbRestoreClose")
+    pg.wait_for_selector(SEL_RESTORE, state="detached", timeout=5000)
+    set_field(pg, "name", short_answer)
+    saved = pg.evaluate("window.typstRenderEditor.autosaveNow().then(() => true)")
+    record("15_dismissed_bar_autosave_runs", saved and not pg.query_selector(SEL_RESTORE), "x closes the bar")
+    record(
+        "16_no_reopen_errors",
+        not any("could not reopen" in e for e in console_errors),
+        "; ".join(console_errors) or "no console errors",
+    )
+
+
+def _check_image_page_and_slot_hover(pg, png_path, record):
+    """Checks 17a, 17, 18, 18b: empty image page creation, slot insert button, and hover/Draw overlay."""
+    pg.evaluate("""() => {
+        const inp = document.createElement('input');
+        inp.type = 'file'; inp.id = 'etImagePageFile'; inp.style.display = 'none';
+        document.body.appendChild(inp);
+        window.typstRenderEditor.setTestFile('etImagePageFile');
+    }""")
+    pg.set_input_files("#etImagePageFile", str(png_path))
+    pages_before_image_page = pg.evaluate(PAGE_COUNT_JS)
+    edit_hidden_on_template = pg.evaluate("document.getElementById('lbEditPage')?.hidden === true")
+    record("17a_edit_button_hidden_on_template", edit_hidden_on_template, "Edit page hidden on template")
+    pg.click(SEL_ADD_PAGE)
+    pg.wait_for_selector(SEL_SIMPLE_IMAGE, state="visible")
+    pg.click(SEL_SIMPLE_IMAGE)
+    pg.click(ADD_PAGE_OK)  # 1 x 1 Image block only (no premade Notes)
+    pg.wait_for_function(
+        """(n) => !document.body.classList.contains('lb-busy')
+        && window.typstRenderEditor.state().pageInfo.length === n + 1""",
+        arg=pages_before_image_page,
+        timeout=30000,
+    )
+    image_page = page_info_at(pg)
+    image_page_slots = pg.evaluate(
+        """(id) => window.typstRenderEditor.state().slots
+        .filter(s => s.pageId === id).map(s => s.name)""",
+        image_page["id"],
+    )
+    active_page = pg.input_value(SEL_PAGE_NUM)
+    has_auto_image = has_slot_image(pg, image_page_slots[0])
+    record(
+        "17_image_page_added_empty_and_selected",
+        image_page["added"]
+        and image_page["kind"] == "image"
+        and len(image_page["layout"]["blocks"]) == 1
+        and len(image_page_slots) == 1
+        and not has_auto_image
+        and active_page == str(pages_before_image_page + 1),
+        f"page={active_page}, blocks={len(image_page['layout']['blocks'])}, slots={len(image_page_slots)}, auto-filled={has_auto_image}",
+    )
+    pg.wait_for_selector(f"#lbSlotInsert_{image_page_slots[0]}", state="visible")
+    pg.evaluate(SLOT_INSERT_JS, image_page_slots[0])
+    pg.wait_for_function(
+        """(name) => !document.body.classList.contains('lb-busy')
+        && !!window.typstRenderEditor.state().images['slot:' + name]""",
+        arg=image_page_slots[0],
+        timeout=30000,
+    )
+    record(
+        "18_image_page_slot_button_inserts_image",
+        has_slot_image(pg, image_page_slots[0]),
+        "image appeared after pressing Insert image",
+    )
+    slot_box = pg.locator(f'.lb-slot[data-slot="{image_page_slots[0]}"]').bounding_box()
+    page_box = (
+        pg.locator(f'.lb-slot[data-slot="{image_page_slots[0]}"]')
+        .locator("xpath=ancestor::div[contains(@class,'page')]")
+        .bounding_box()
+    )
+    assert slot_box
+    assert page_box
+    bar_style_js = """(name) => {
+        const slot = document.querySelector(`.lb-slot[data-slot="${name}"]`);
+        const bar = slot?.querySelector('.lb-slot-bar');
+        const cs = bar ? getComputedStyle(bar) : null;
+        return {
+            hovered: !!slot?.classList.contains('lb-hover'),
+            opacity: cs?.opacity,
+            pointerEvents: cs?.pointerEvents,
+            annotating: document.body.classList.contains('lb-annotating'),
+        };
+    }"""
+    # Hover page margin (inside .page, outside the image slot) -> bar stays hidden
+    pg.mouse.move(page_box["x"] + 4, page_box["y"] + 4)
+    on_margin = pg.evaluate(bar_style_js, image_page_slots[0])
+    # Hover inside the filled image slot -> bar becomes interactive
+    pg.mouse.move(slot_box["x"] + slot_box["width"] / 2, slot_box["y"] + slot_box["height"] / 2)
+    on_slot = pg.evaluate(bar_style_js, image_page_slots[0])
+    # Switch to Draw tool while still over the image -> bar hides and blocks clicks
+    pg.click(SEL_TOOL_DRAW)
+    pg.wait_for_selector("body.lb-annotating", state="attached", timeout=5000)
+    pg.wait_for_selector(f'.lb-slot.lb-filled[data-slot="{image_page_slots[0]}"]', state="attached", timeout=5000)
+    pg.mouse.move(slot_box["x"] + slot_box["width"] / 2, slot_box["y"] + slot_box["height"] / 2)
+    in_draw = pg.evaluate(bar_style_js, image_page_slots[0])
+    pg.click(SEL_TOOL_SELECT)
+    pg.wait_for_selector("body:not(.lb-annotating)", state="attached", timeout=5000)
+    record(
+        "18b_filled_slot_bar_follows_image_hover_and_tool_mode",
+        (not on_margin["hovered"] and on_margin["pointerEvents"] == "none")
+        and (on_slot["hovered"] and on_slot["pointerEvents"] == "auto")
+        and (in_draw["annotating"] and in_draw["pointerEvents"] == "none"),
+        f"margin={on_margin}, slot={on_slot}, draw={in_draw}",
+    )
 
 
 def run_suite():
@@ -298,10 +435,7 @@ def run_suite():
     png_path.write_bytes(make_png())
     states = []
     console_errors = []
-
-    def record(name, ok, note=""):
-        states.append((name, "PASS" if ok else "FAIL", note))
-        print(f"[{'PASS' if ok else 'FAIL'}] {name}: {note}", flush=True)
+    record = _make_recorder(states)
 
     def snap(pg, name):
         pg.screenshot(path=str(OUT_DIR / f"{name}.png"))
@@ -435,144 +569,14 @@ def run_suite():
                     "14_second_export_same_pages", len(r2.pages) == len(r.pages), f"{len(r.pages)} vs {len(r2.pages)}"
                 )
 
-                # Saved work comes back by itself after a reload, and the bar says so.
-                set_field(pg, "name", short_answer + "!")
-                pg.evaluate("window.typstRenderEditor.autosaveNow(true).then(() => true)")
-                cov.save()
-                pg.reload()
-                wait_editor(pg)
-                pg.wait_for_selector("#lbRestoreClose", state="attached", timeout=30000)
-                record(
-                    "15_saved_work_restored_by_itself",
-                    field_value(pg, "name") == short_answer + "!",
-                    f"name={field_value(pg, 'name')!r}",
-                )
-                bar = pg.evaluate("""() => {
-                    const el = document.querySelector('.lb-restore');
-                    const btn = document.getElementById('lbRestoreNo');
-                    const x = document.getElementById('lbRestoreClose');
-                    return { font: getComputedStyle(el).fontSize, btn: btn.offsetHeight, x: x.offsetHeight,
-                             import: !!document.getElementById('lbRestoreImport') };
-                }""")
-                record(
-                    "15_restore_bar_normal_size",
-                    bar["font"] == "13px" and bar["btn"] == 34 and bar["x"] <= 22 and bar["import"],
-                    str(bar),
-                )
-                snap(pg, "03_restore_bar")
-                pg.click("#lbRestoreClose")
-                pg.wait_for_selector(SEL_RESTORE, state="detached", timeout=5000)
-                set_field(pg, "name", short_answer)
-                saved = pg.evaluate("window.typstRenderEditor.autosaveNow().then(() => true)")
-                record(
-                    "15_dismissed_bar_autosave_runs", saved and not pg.query_selector(SEL_RESTORE), "x closes the bar"
-                )
-
-                record(
-                    "16_no_reopen_errors",
-                    not any("could not reopen" in e for e in console_errors),
-                    "; ".join(console_errors) or "no console errors",
-                )
-
-                # Adding an image page should create empty boxes and jump to
-                # the new page. Only the per-box Insert image button picks a file.
-                pg.evaluate("""() => {
-                    const inp = document.createElement('input');
-                    inp.type = 'file'; inp.id = 'etImagePageFile'; inp.style.display = 'none';
-                    document.body.appendChild(inp);
-                    window.typstRenderEditor.setTestFile('etImagePageFile');
-                }""")
-                pg.set_input_files("#etImagePageFile", str(png_path))
-                pages_before_image_page = pg.evaluate(PAGE_COUNT_JS)
-                edit_hidden_on_template = pg.evaluate("document.getElementById('lbEditPage')?.hidden === true")
-                record("17a_edit_button_hidden_on_template", edit_hidden_on_template, "Edit page hidden on template")
-                pg.click(SEL_ADD_PAGE)
-                pg.wait_for_selector(SEL_SIMPLE_IMAGE, state="visible")
-                pg.click(SEL_SIMPLE_IMAGE)
-                pg.click(ADD_PAGE_OK)  # 1 x 1 Image block only (no premade Notes)
-                pg.wait_for_function(
-                    """(n) => !document.body.classList.contains('lb-busy')
-                    && window.typstRenderEditor.state().pageInfo.length === n + 1""",
-                    arg=pages_before_image_page,
-                    timeout=30000,
-                )
-                image_page = page_info_at(pg)
-                image_page_slots = pg.evaluate(
-                    """(id) => window.typstRenderEditor.state().slots
-                    .filter(s => s.pageId === id).map(s => s.name)""",
-                    image_page["id"],
-                )
-                active_page = pg.input_value(SEL_PAGE_NUM)
-                has_auto_image = has_slot_image(pg, image_page_slots[0])
-                record(
-                    "17_image_page_added_empty_and_selected",
-                    image_page["added"]
-                    and image_page["kind"] == "image"
-                    and len(image_page["layout"]["blocks"]) == 1
-                    and len(image_page_slots) == 1
-                    and not has_auto_image
-                    and active_page == str(pages_before_image_page + 1),
-                    f"page={active_page}, blocks={len(image_page['layout']['blocks'])}, slots={len(image_page_slots)}, auto-filled={has_auto_image}",
-                )
-                pg.wait_for_selector(f"#lbSlotInsert_{image_page_slots[0]}", state="visible")
-                pg.evaluate(SLOT_INSERT_JS, image_page_slots[0])
-                pg.wait_for_function(
-                    """(name) => !document.body.classList.contains('lb-busy')
-                    && !!window.typstRenderEditor.state().images['slot:' + name]""",
-                    arg=image_page_slots[0],
-                    timeout=30000,
-                )
-                record(
-                    "18_image_page_slot_button_inserts_image",
-                    has_slot_image(pg, image_page_slots[0]),
-                    "image appeared after pressing Insert image",
-                )
-                slot_box = pg.locator(f'.lb-slot[data-slot="{image_page_slots[0]}"]').bounding_box()
-                page_box = (
-                    pg.locator(f'.lb-slot[data-slot="{image_page_slots[0]}"]')
-                    .locator("xpath=ancestor::div[contains(@class,'page')]")
-                    .bounding_box()
-                )
-                assert slot_box and page_box
-                bar_style_js = """(name) => {
-                    const slot = document.querySelector(`.lb-slot[data-slot="${name}"]`);
-                    const bar = slot?.querySelector('.lb-slot-bar');
-                    const cs = bar ? getComputedStyle(bar) : null;
-                    return {
-                        hovered: !!slot?.classList.contains('lb-hover'),
-                        opacity: cs?.opacity,
-                        pointerEvents: cs?.pointerEvents,
-                        annotating: document.body.classList.contains('lb-annotating'),
-                    };
-                }"""
-                # Hover page margin (inside .page, outside the image slot) -> bar stays hidden
-                pg.mouse.move(page_box["x"] + 4, page_box["y"] + 4)
-                on_margin = pg.evaluate(bar_style_js, image_page_slots[0])
-                # Hover inside the filled image slot -> bar becomes interactive
-                pg.mouse.move(slot_box["x"] + slot_box["width"] / 2, slot_box["y"] + slot_box["height"] / 2)
-                on_slot = pg.evaluate(bar_style_js, image_page_slots[0])
-                # Switch to Draw tool while still over the image -> bar hides and blocks clicks
-                pg.click("#lbToolDraw")
-                pg.wait_for_selector("body.lb-annotating", state="attached", timeout=5000)
-                pg.wait_for_selector(
-                    f'.lb-slot.lb-filled[data-slot="{image_page_slots[0]}"]', state="attached", timeout=5000
-                )
-                pg.mouse.move(slot_box["x"] + slot_box["width"] / 2, slot_box["y"] + slot_box["height"] / 2)
-                in_draw = pg.evaluate(bar_style_js, image_page_slots[0])
-                pg.click("#lbToolSelect")
-                pg.wait_for_selector("body:not(.lb-annotating)", state="attached", timeout=5000)
-                record(
-                    "18b_filled_slot_bar_follows_image_hover_and_tool_mode",
-                    (not on_margin["hovered"] and on_margin["pointerEvents"] == "none")
-                    and (on_slot["hovered"] and on_slot["pointerEvents"] == "auto")
-                    and (in_draw["annotating"] and in_draw["pointerEvents"] == "none"),
-                    f"margin={on_margin}, slot={on_slot}, draw={in_draw}",
-                )
+                _check_restore_after_reload(pg, cov, record, snap, short_answer, console_errors)
+                _check_image_page_and_slot_hover(pg, png_path, record)
                 check_saves_and_print(pg, cov, record)
                 check_editing_flows(pg, cov, record)
                 check_add_edit_table_and_fonts(pg, cov, record, out, png_path)
                 check_version_compatibility(pg, cov, record, out, png_path)
                 check_reloads(pg, cov, record, out / _editor.URI_PREFIX / "version.json")
+                check_toolbar_and_multitab(ctx, pg, cov, record)
                 cov.save()
                 ctx.close()
             finally:
@@ -728,6 +732,7 @@ def check_editing_flows(pg, cov, record):
     pg.click(SEL_ADD_PAGE)
     pg.wait_for_selector(SEL_BLOCK_LABEL, state="visible")
     pg.eval_on_selector(SEL_TITLE_SELECT, "s => { s.selectedOptions[0].value = 'Exercise 1 › 1.1 Probe – α ₀ ệ'; }")
+    pg.fill(SEL_SUBTITLE, "Part B · α ₀ ệ")
     pg.fill(SEL_BLOCK_LABEL, "Observations")
     pg.click(ADD_PAGE_OK)
     pg.wait_for_function(IDLE_PAGES_JS, arg=pages + 1, timeout=30000)
@@ -745,6 +750,7 @@ def check_editing_flows(pg, cov, record):
         "22a_heading_keeps_font_characters",
         "Exercise 1 › 1.1 Probe – α ₀ ệ" in heading
         and "Text for:" not in heading
+        and "Part B · α ₀ ệ" in heading
         and "Added page" not in heading
         and "Observations" in heading,
         repr(heading),
@@ -843,12 +849,14 @@ def _check_mixed_and_table_edits(pg, cov, record, png_path, tbl_page, tbl_fields
     fill_name, small_cell, notes_name, t2_keep_msg = tbl_fields
     mixed_notes_msg = "Keep mixed photo notes"
     mixed_title = "Mixed Bench Log"
-    mixed_title_after = "Mixed Bench Run · Updated"
+    mixed_sub_before = "Run 3 · Ambient"
+    mixed_sub_after = "Run 3 · Updated"
 
     pages_now = pg.evaluate(PAGE_COUNT_JS)
     open_advanced_add_page(pg)
     pg.select_option(SEL_TITLE_SELECT, CUSTOM_TITLE_OPT)
     pg.fill(SEL_TITLE_CUSTOM, mixed_title)
+    pg.fill(SEL_SUBTITLE, mixed_sub_before)
     pg.click(SEL_ADD_IMAGE)
     pg.click(SEL_ADD_TEXT)
     pg.click(SEL_TEXT_SM)
@@ -882,9 +890,11 @@ def _check_mixed_and_table_edits(pg, cov, record, png_path, tbl_page, tbl_fields
     pg.click(SEL_EDIT_PAGE)
     pg.wait_for_selector(SEL_GRID_2X1, state="visible")
     edit_meta_ok = (
-        pg.input_value(SEL_TITLE_SELECT) == CUSTOM_TITLE_OPT and pg.input_value(SEL_TITLE_CUSTOM) == mixed_title
+        pg.input_value(SEL_TITLE_SELECT) == CUSTOM_TITLE_OPT
+        and pg.input_value(SEL_TITLE_CUSTOM) == mixed_title
+        and pg.input_value(SEL_SUBTITLE) == mixed_sub_before
     )
-    pg.fill(SEL_TITLE_CUSTOM, mixed_title_after)
+    pg.fill(SEL_SUBTITLE, mixed_sub_after)
     pg.click(SEL_GRID_2X1)
     pg.click(SEL_CARD2_UP)
     pg.click(ADD_PAGE_OK)
@@ -899,7 +909,7 @@ def _check_mixed_and_table_edits(pg, cov, record, png_path, tbl_page, tbl_fields
     notes_kept = wait_field_value(pg, edited_mixed["layout"]["fields"][KEY_TEXT1]) == mixed_notes_msg
     cell_kept = wait_field_value(pg, edited_mixed["layout"]["fields"]["tbl:2:r0:c0"]) == "Mixed table cell"
     order_changed = [b["type"] for b in edited_mixed["layout"]["blocks"]] == ["image", "table", "text"]
-    meta_updated = edited_mixed["exercise"] == mixed_title_after
+    meta_updated = edited_mixed["exercise"] == mixed_title and edited_mixed["layout"].get("subtitle") == mixed_sub_after
     pg.click(SEL_UNDO_BTN)
     pg.wait_for_function(
         "n => !document.body.classList.contains('lb-busy') && window.typstRenderEditor.state().slots.filter(s => s.pageId === window.typstRenderEditor.state().pageInfo[n - 1].id).length === 1",
@@ -908,7 +918,7 @@ def _check_mixed_and_table_edits(pg, cov, record, png_path, tbl_page, tbl_fields
     )
     img_undone = has_slot_image(pg, slot1)
     notes_undone = wait_field_value(pg, m_notes) == mixed_notes_msg
-    sub_undone = page_info_at(pg, mixed_page_num - 1)["exercise"] == mixed_title
+    sub_undone = page_layout_at(pg, mixed_page_num - 1).get("subtitle") == mixed_sub_before
     record(
         "47a_edit_mixed_image_reorder_and_undo",
         mixed_info["kind"] == "mixed"
@@ -971,7 +981,7 @@ def _check_mixed_and_table_edits(pg, cov, record, png_path, tbl_page, tbl_fields
     pg.evaluate(
         "n => document.querySelector(`.page[data-page-number='${n}']`).scrollIntoView({ block: 'center' })", tbl_page
     )
-    pg.click("#lbToolDraw")
+    pg.click(SEL_TOOL_DRAW)
     layer_sel = f'.page[data-page-number="{tbl_page}"] .annotationEditorLayer.inkEditing'
     pg.wait_for_selector(layer_sel, state="visible", timeout=10000)
     box = pg.locator(layer_sel).bounding_box()
@@ -1018,9 +1028,67 @@ def _check_mixed_and_table_edits(pg, cov, record, png_path, tbl_page, tbl_fields
         f"fill={v_fill!r}, small={v_small!r}, v={reopen_lay.get('v')}",
     )
 
+    # 47f: Editing an Advanced [Table(id:0), Text(id:1, md)] page in Simple mode
+    # must preserve IDs and student notes (no false loss warning), and editing
+    # a 2-table page with no text box must not silently inject one.
+    pages_47f = pg.evaluate(PAGE_COUNT_JS)
+    open_advanced_add_page(pg)
+    pg.click(SEL_ADD_TABLE)
+    for _ in range(2):
+        pg.click(SEL_ROWS_DEC)
+    pg.click(SEL_ADD_TEXT)
+    pg.click(ADD_PAGE_OK)
+    pg.click(ADD_CONFIRM)
+    pg.wait_for_function(IDLE_PAGES_JS, arg=pages_47f + 1, timeout=30000)
+    tt_page = pages_47f + 1
+    tt_info = page_info_at(pg, tt_page - 1)
+    set_field(pg, tt_info["layout"]["fields"][KEY_TEXT1], "Keep simple table notes")
+    pg.click(SEL_EDIT_PAGE)
+    pg.wait_for_selector(SEL_SIMPLE_TBL_TEXT, state="visible")
+    pg.click(ADD_PAGE_OK)
+    pg.click(ADD_CONFIRM)
+    pg.wait_for_timeout(300)
+    no_false_loss = pg.locator(CONFIRM_OK).count() == 0
+    pg.wait_for_selector(SEL_UNDO_CLOSE, state="visible", timeout=30000)
+    pg.click(SEL_UNDO_CLOSE)
+    tt_after = page_info_at(pg, tt_page - 1)
+    tt_ids_kept = [b["id"] for b in tt_after["layout"]["blocks"]] == ["0", "1"]
+    tt_notes_kept = wait_field_value(pg, tt_after["layout"]["fields"][KEY_TEXT1]) == "Keep simple table notes"
+
+    open_advanced_add_page(pg)
+    pg.click(SEL_ADD_TABLE)
+    for _ in range(3):
+        pg.click(SEL_ROWS_DEC)
+    pg.click(SEL_ADD_TABLE)
+    for _ in range(3):
+        pg.click(SEL_ROWS_DEC)
+    pg.click(ADD_PAGE_OK)
+    pg.click(ADD_CONFIRM)
+    pg.wait_for_function(IDLE_PAGES_JS, arg=pages_47f + 2, timeout=30000)
+    pg.click(SEL_EDIT_PAGE)
+    pg.wait_for_selector(SEL_SIMPLE_TBL_TEXT, state="visible")
+    two_tbl_preview_clean = (
+        pg.evaluate("document.getElementById('lbSimpleTableIncludeText')?.checked === false")
+        and pg.locator("#lbAddPagePreview .lb-pv-text").count() == 0
+    )
+    pg.click(ADD_PAGE_OK)
+    pg.click(ADD_CONFIRM)
+    pg.wait_for_selector(SEL_UNDO_CLOSE, state="visible", timeout=30000)
+    pg.click(SEL_UNDO_CLOSE)
+    two_tbl_after = [b["type"] for b in page_layout_at(pg, pages_47f + 1)["blocks"]]
+    record(
+        "47f_simple_edit_preserves_ids_and_two_tables_no_inject",
+        no_false_loss
+        and tt_ids_kept
+        and tt_notes_kept
+        and two_tbl_preview_clean
+        and two_tbl_after == ["table", "table"],
+        f"no_loss={no_false_loss}, ids={tt_ids_kept}, notes={tt_notes_kept}, two_tbl={two_tbl_after}",
+    )
+
 
 def _check_empty_composer_and_grid(pg, record):
-    """Checks 43, 43a, 43b: Simple/Advanced mode, non-destructive stash, image slider, custom title, live grid, Cancel-kept draft restore."""
+    """Checks 43, 43a, 43b: Simple/Advanced mode, idempotent toggle, footer containment, slider, pan/zoom, Esc-draft vs Cancel-discard, subtitle, live grid."""
     ok_disabled_js = "document.getElementById('lbAddOk')?.disabled === true"
     cards_count_js = "document.querySelectorAll('.lb-block-card').length"
     pg.click(SEL_ADD_PAGE)
@@ -1030,15 +1098,27 @@ def _check_empty_composer_and_grid(pg, record):
         " && !document.querySelector('.lb-add-controls')?.textContent?.includes('null')"
         " && (() => { const r = document.getElementById('lbAddPagePreview').getBoundingClientRect(); const ar = r.width / r.height; return Math.abs(ar - 1.261) < 0.05; })()"
     )
+    # Footer buttons must sit cleanly inside the modal card (no escaping bottom border).
+    footer_inside = pg.evaluate(
+        "(() => { const m = document.querySelector('.lb-add-modal').getBoundingClientRect();"
+        " const c = document.getElementById('lbAddCancel').getBoundingClientRect();"
+        " const ok = document.getElementById('lbAddOk').getBoundingClientRect();"
+        " return c.bottom <= m.bottom + 1 && ok.bottom <= m.bottom + 1 && ok.right <= m.right + 1; })()"
+    )
     pg.click("#lbSimpleCardTable")
     simple_one_table_ok = pg.evaluate(
         "document.querySelectorAll('#lbAddPagePreview .lb-pv-table').length === 1"
         " && document.querySelectorAll('#lbAddPagePreview .lb-pv-text').length === 1"
         " && !document.getElementById('lbTableNumbered')"
     )
+    pg.click(SEL_SIMPLE_TBL_TEXT)
+    simple_table_toggle_off = pg.locator("#lbAddPagePreview .lb-pv-text").count() == 0
+    pg.click(SEL_SIMPLE_TBL_TEXT)
     pg.click("#lbSimpleTableCount_2")
-    simple_tables_ok = simple_one_table_ok and pg.evaluate(
-        "document.querySelectorAll('#lbAddPagePreview .lb-pv-table').length === 2"
+    simple_tables_ok = (
+        simple_one_table_ok
+        and simple_table_toggle_off
+        and pg.evaluate("document.querySelectorAll('#lbAddPagePreview .lb-pv-table').length === 2")
     )
     pg.click(SEL_SIMPLE_IMAGE)
     pg.click("#lbGrid_2x2")
@@ -1047,9 +1127,11 @@ def _check_empty_composer_and_grid(pg, record):
         " && document.querySelectorAll('#lbAddPagePreview .lb-pv-img').length === 4"
     )
     pg.click("#lbSimpleIncludeText")
+    pg.fill("#lbSimpleImageNotesLabel", "Caption")
     simple_with_notes = pg.evaluate(
         "document.querySelectorAll('#lbAddPagePreview .lb-pv-img').length === 4"
         " && document.querySelectorAll('#lbAddPagePreview .lb-pv-text').length === 1"
+        " && document.querySelector('.lb-pv-label[data-block-index=\"1\"]')?.textContent === 'Caption'"
     )
     pg.click(SEL_MODE_ADVANCED)
     adv_has_slider = pg.evaluate(
@@ -1065,8 +1147,14 @@ def _check_empty_composer_and_grid(pg, record):
         "document.getElementById('lbImgHeightVal')?.textContent?.endsWith('%') === true"
         " && document.getElementById('lbImgHeightAuto')?.classList.contains('lb-on') === false"
     )
-    # Clicking Advanced again acts as a single-click toggle back to Simple.
+    # Clicking already-active Advanced must be a no-op (no confirm dialog).
     pg.click(SEL_MODE_ADVANCED)
+    pg.wait_for_timeout(120)
+    active_mode_noop = pg.locator(CONFIRM_OK).count() == 0 and pg.evaluate(
+        "document.getElementById('lbModeAdvanced')?.classList.contains('lb-on') === true"
+    )
+    # Clicking Simple switches and stashes the incompatible Advanced layout.
+    pg.click(SEL_MODE_SIMPLE)
     pg.wait_for_selector(CONFIRM_OK, state="visible")
     pg.click(CONFIRM_OK)
     pg.wait_for_selector("#lbSimpleClear", state="visible")
@@ -1082,46 +1170,62 @@ def _check_empty_composer_and_grid(pg, record):
     )
     pg.click("#lbImgHeightAuto")
     slider_reset = pg.evaluate("document.getElementById('lbImgHeightAuto')?.classList.contains('lb-on') === true")
+    # Exercise pan/zoom: buttons, Ctrl+wheel, drag-to-pan, dblclick reset, Ctrl+/-/0 shortcuts.
     pg.click("#lbPvZoomIn")
     pg.click("#lbPvZoomIn")
     zoomed_in = pg.evaluate(
         "document.getElementById('lbPvZoomReset')?.textContent === '150%'"
         " && document.querySelector('.lb-add-preview-stage')?.classList.contains('lb-pv-zoomed') === true"
     )
-    pg.click("#lbPvZoomReset")
+    stage_box = pg.locator(".lb-add-preview-stage").bounding_box()
+    cx, cy = stage_box["x"] + stage_box["width"] / 2, stage_box["y"] + stage_box["height"] / 2
+    pg.mouse.move(cx, cy)
+    pg.mouse.down()
+    pg.mouse.move(cx - 25, cy - 20)
+    pg.mouse.up()
+    pg.keyboard.down("Control")
+    pg.mouse.wheel(0, -100)
+    pg.keyboard.up("Control")
+    wheel_zoomed = pg.evaluate("document.getElementById('lbPvZoomReset')?.textContent === '175%'")
+    pg.mouse.dblclick(cx, cy)
+    dblclick_reset = pg.evaluate("document.getElementById('lbPvZoomReset')?.textContent === '100%'")
+    pg.keyboard.press("Control+Equal")
+    key_zoom_in = pg.evaluate("document.getElementById('lbPvZoomReset')?.textContent === '125%'")
+    pg.keyboard.press("Control+Minus")
+    pg.keyboard.press("Control+Equal")
+    pg.keyboard.press("Control+0")
     zoom_reset = pg.evaluate("document.getElementById('lbPvZoomReset')?.textContent === '100%'")
     record(
         "43b_simple_advanced_state_machine_and_image_slider",
         opens_simple
+        and footer_inside
         and simple_tables_ok
         and simple_multi_2x2
         and simple_with_notes
         and adv_has_slider
         and slider_pinned
+        and active_mode_noop
         and cleared_simple
         and restored_adv
         and slider_reset
         and zoomed_in
+        and wheel_zoomed
+        and dblclick_reset
+        and key_zoom_in
         and zoom_reset,
-        f"simple={opens_simple}, tables={simple_tables_ok}, multi={simple_multi_2x2}, notes={simple_with_notes}, slider={adv_has_slider and slider_pinned and slider_reset}, stash={cleared_simple and restored_adv}, zoom={zoomed_in and zoom_reset}",
+        f"simple={opens_simple}, footer={footer_inside}, tables={simple_tables_ok}, multi={simple_multi_2x2}, notes={simple_with_notes}, slider={adv_has_slider and slider_pinned and slider_reset}, noop={active_mode_noop}, stash={cleared_simple and restored_adv}, zoom={zoomed_in and wheel_zoomed and dblclick_reset and key_zoom_in and zoom_reset}",
     )
-    pg.click("#lbAddCancel")
-
-    # v1.2.0: cancelling keeps the in-memory draft, so reopening restores the
-    # Advanced composer exactly as it was (mode, blocks, slider state) instead
-    # of starting empty. Assert the restore, then clear the restored cards to
-    # continue with the empty-composer checks below.
+    # Accidental dismiss (Escape) keeps the draft in memory.
+    pg.keyboard.press("Escape")
+    pg.wait_for_selector(".lb-add-modal", state="detached", timeout=5000)
     pg.click(SEL_ADD_PAGE)
     pg.wait_for_selector(SEL_MODE_ADVANCED, state="visible")
-    draft_restored = pg.evaluate(
+    draft_restored_esc = pg.evaluate(
         "document.getElementById('lbModeAdvanced')?.classList.contains('lb-on') === true"
         " && document.querySelectorAll('.lb-block-card').length === 2"
     )
-    for _ in range(12):
-        if pg.locator(SEL_CARD0_REMOVE).count() == 0:
-            break
-        pg.click(SEL_CARD0_REMOVE)
-    pg.wait_for_selector(SEL_ADD_TEXT, state="visible")
+    # Advanced Reset button clears all blocks in one click.
+    pg.click(SEL_ADV_CLEAR)
     starts_empty = (
         pg.evaluate(cards_count_js) == 0
         and pg.evaluate(ok_disabled_js)
@@ -1135,33 +1239,34 @@ def _check_empty_composer_and_grid(pg, record):
     pg.click(SEL_ADD_TEXT)
     custom_blocks_empty_submit = pg.locator(SEL_TITLE_CUSTOM).is_visible() and pg.evaluate(ok_disabled_js)
     pg.fill(SEL_TITLE_CUSTOM, "Custom Lab Page")
+    pg.fill(SEL_SUBTITLE, "Bench check")
+    sub_preview_ok = pg.locator(".lb-pv-sub", has_text="Bench check").count() == 1
     custom_enables_submit = not pg.evaluate(ok_disabled_js)
     pg.click(SEL_CARD0_REMOVE)
     back_to_empty = pg.evaluate(cards_count_js) == 0 and pg.evaluate(ok_disabled_js)
+    # Explicit Cancel discards the draft, so reopening starts fresh in Simple mode.
     pg.click("#lbAddCancel")
-    # v1.2.0: this Cancel also keeps a draft (Advanced, custom title, no blocks),
-    # so the reopen below must restore it rather than start fresh and simple.
     pg.click(SEL_ADD_PAGE)
-    pg.wait_for_selector(SEL_MODE_ADVANCED, state="visible")
-    draft_kept = pg.evaluate(
-        "document.getElementById('lbModeAdvanced')?.classList.contains('lb-on') === true"
-        " && document.getElementById('lbAddTitleCustom')?.hidden === false"
-        " && document.getElementById('lbAddTitleCustom')?.value === 'Custom Lab Page'"
-        " && document.querySelectorAll('.lb-block-card').length === 0"
-        " && document.getElementById('lbAddOk')?.disabled === true"
+    pg.wait_for_selector(SEL_MODE_SIMPLE, state="visible")
+    fresh_after_cancel = pg.evaluate(
+        "document.getElementById('lbModeSimple')?.classList.contains('lb-on') === true"
+        " && document.getElementById('lbAddTitleCustom')?.hidden === true"
+        " && document.getElementById('lbAddSubtitle')?.value === ''"
     )
     record(
-        "43_add_page_cancel_keeps_draft_empty_custom",
-        draft_restored and starts_empty and custom_blocks_empty_submit and custom_enables_submit and back_to_empty and draft_kept,
-        f"restored={draft_restored}, empty={starts_empty}, custom_req={custom_blocks_empty_submit and custom_enables_submit}, remove_last={back_to_empty}, kept={draft_kept}",
+        "43_add_page_draft_reset_custom_subtitle_and_cancel",
+        draft_restored_esc
+        and starts_empty
+        and custom_blocks_empty_submit
+        and sub_preview_ok
+        and custom_enables_submit
+        and back_to_empty
+        and fresh_after_cancel,
+        f"esc_draft={draft_restored_esc}, empty={starts_empty}, custom_req={custom_blocks_empty_submit and custom_enables_submit}, sub={sub_preview_ok}, remove_last={back_to_empty}, cancel_fresh={fresh_after_cancel}",
     )
 
-    # Already back in Advanced via the restored draft: only switch when needed,
-    # and only remove a card when one is there.
-    if not pg.evaluate("document.getElementById('lbModeAdvanced')?.classList.contains('lb-on') === true"):
-        pg.click(SEL_MODE_ADVANCED)
-    if pg.locator(SEL_CARD0_REMOVE).count() > 0:
-        pg.click(SEL_CARD0_REMOVE)
+    pg.click(SEL_MODE_ADVANCED)
+    pg.click(SEL_ADV_CLEAR)
     pg.click(SEL_ADD_IMAGE)
     no_premade_notes_img = pg.evaluate(cards_count_js) == 1
     slots_js = "document.querySelectorAll('#lbAddPagePreview .lb-pv-img').length"
@@ -1870,6 +1975,46 @@ class _CompatHarness:
             f"tbl={v2_tbl_ok}, img={v2_img_ok}, txt={v2_txt_ok}, ratios={[round(r, 3) for r in ratios]}",
         )
 
+        # v3 (1.1.6): flexible blocks + custom subtitle edit round-trips losslessly into v4.
+        self.open_url(self.sheet_rel)
+        open_advanced_add_page(pg)
+        pg.fill(SEL_SUBTITLE, "v1.1.6 subtitle")
+        pg.click(SEL_ADD_IMAGE)
+        pg.click(SEL_ADD_TEXT)
+        pg.click(SEL_TEXT_SM)
+        pg.click(ADD_PAGE_OK)
+        pg.wait_for_function(IDLE_PAGES_JS, arg=2, timeout=30000)
+        v3_src = page_info_at(pg, 1)
+        self.upload_photo_to_slot(v3_src["layout"]["slots"][KEY_IMG0])
+        set_field(pg, v3_src["layout"]["fields"][KEY_TEXT1], "v3 body notes")
+        w3 = PdfWriter(clone_from=io.BytesIO(self.save_editable_bytes()))
+        v3_lay = json.loads(str(w3.pages[1][PDF_LAYOUT]))
+        v3_lay["v"] = 3
+        w3.pages[1][NameObject(PDF_LAYOUT)] = TextStringObject(json.dumps(v3_lay))
+        _write_pdf(w3, self.served_compat / "compat_v3.pdf")
+
+        self.open_url("_compat/compat_v3.pdf")
+        go_to_page(pg, 2)
+        pg.click(SEL_EDIT_PAGE)
+        pg.wait_for_selector(SEL_SUBTITLE, state="visible")
+        v3_sub_loaded = pg.input_value(SEL_SUBTITLE) == "v1.1.6 subtitle"
+        pg.fill(SEL_SUBTITLE, "v4 edited subtitle")
+        pg.click(ADD_PAGE_OK)
+        self.close_undo()
+        v3_after = page_layout_at(pg, 1)
+        v3_ok = (
+            v3_sub_loaded
+            and v3_after.get("v") == 4
+            and v3_after.get("subtitle") == "v4 edited subtitle"
+            and has_slot_image(pg, v3_after["slots"][KEY_IMG0])
+            and wait_field_value(pg, v3_after["fields"][KEY_TEXT1]) == "v3 body notes"
+        )
+        self.record(
+            "50c2_compat_v3_116_edit_roundtrip",
+            v3_ok,
+            f"sub_loaded={v3_sub_loaded}, v={v3_after.get('v')}, sub={v3_after.get('subtitle')!r}",
+        )
+
         w5 = PdfWriter(clone_from=io.BytesIO(v2_path.read_bytes()))
         w5.pages[1][NameObject(PDF_LAYOUT)] = TextStringObject(json.dumps({"v": 5, "blocks": []}))
         _write_pdf(w5, self.served_compat / "compat_v5.pdf")
@@ -1885,6 +2030,165 @@ class _CompatHarness:
             fut_disabled and fut_no_modal and fut_toast,
             f"disabled={fut_disabled}, no_modal={fut_no_modal}, toast={fut_toast}",
         )
+
+
+def check_toolbar_and_multitab(ctx, pg, cov, record):
+    """Checks 51 & 52: toolbar save badge sits beside Export PDF with lb-c2 aria-label sync,
+    and multi-tab BroadcastChannel handoff works cleanly with no 3-tab split-brain."""
+    # Reset document.hidden / sessionStorage stubs left by check_reloads (49c).
+    cov.save()
+    pg.reload()
+    wait_editor(pg)
+    # Ensure we are on an added page (page 2) so Edit/Delete buttons exist in the bar.
+    if pg.evaluate(PAGE_COUNT_JS) < 2:
+        pg.click(SEL_ADD_PAGE)
+        pg.click(ADD_PAGE_OK)
+        pg.wait_for_function(IDLE_PAGES_JS, arg=2, timeout=30000)
+    else:
+        go_to_page(pg, 2)
+    pg.evaluate("window.typstRenderEditor.autosaveNow(false, { force: true }).then(() => true)")
+    pg.wait_for_timeout(200)
+
+    badge_pos = pg.evaluate(
+        """() => {
+            const b = document.getElementById('lbSaveBadge');
+            const ex = document.getElementById('lbExport');
+            const br = b.getBoundingClientRect();
+            const er = ex.getBoundingClientRect();
+            return {
+                inRight: !!b.closest('.lb-right'),
+                gap: er.left - br.right,
+                tabindex: b.getAttribute('tabindex'),
+            };
+        }"""
+    )
+    orig_name = pg.eval_on_selector(SEL_BAR_NAME, "el => el.textContent")
+    pg.eval_on_selector(SEL_BAR_NAME, "el => { el.textContent = '5.1 diode circuits'; }")
+    c2_a11y = None
+    for w in range(1260, 480, -20):
+        pg.set_viewport_size({"width": w, "height": 900})
+        pg.wait_for_timeout(100)
+        info = pg.evaluate(
+            """() => {
+                const bar = document.getElementById('lbBar');
+                const b = document.getElementById('lbSaveBadge');
+                return {
+                    w: window.innerWidth,
+                    c2: bar.classList.contains('lb-c2'),
+                    fontSize: getComputedStyle(b).fontSize,
+                    text: b.textContent,
+                    ariaLabel: b.getAttribute('aria-label'),
+                    dataTip: b.dataset.tip,
+                };
+            }"""
+        )
+        if info["c2"]:
+            # Also verify page navigation (page 1 -> page 2) syncs aria-label without resize.
+            go_to_page(pg, 1)
+            pg.wait_for_timeout(150)
+            go_to_page(pg, 2)
+            pg.wait_for_timeout(150)
+            c2_a11y = pg.evaluate(
+                """() => {
+                    const bar = document.getElementById('lbBar');
+                    const b = document.getElementById('lbSaveBadge');
+                    return {
+                        c2: bar.classList.contains('lb-c2'),
+                        fontSize: getComputedStyle(b).fontSize,
+                        ariaLabel: b.getAttribute('aria-label'),
+                        text: b.textContent,
+                        dataTip: b.dataset.tip,
+                    };
+                }"""
+            )
+            break
+    pg.eval_on_selector(SEL_BAR_NAME, "(el, t) => { el.textContent = t; }", orig_name)
+    pg.set_viewport_size({"width": 1280, "height": 900})
+    pg.wait_for_timeout(150)
+    record(
+        "51_toolbar_save_badge_position_and_a11y",
+        badge_pos["inRight"]
+        and 0 <= badge_pos["gap"] <= 24
+        and badge_pos["tabindex"] is None
+        and c2_a11y is not None
+        and c2_a11y["c2"]
+        and c2_a11y["fontSize"] == "0px"
+        and c2_a11y["ariaLabel"] == c2_a11y["text"]
+        and c2_a11y["dataTip"] == c2_a11y["text"],
+        f"pos={badge_pos}, c2={c2_a11y}",
+    )
+
+    # 52: Multi-tab BroadcastChannel handoff (3 tabs) — targeted claim & release election.
+    url = pg.url
+    go_to_page(pg, 1)
+    set_field(pg, "name", "Tab1 initial")
+    pg.evaluate("window.typstRenderEditor.autosaveNow(false, { force: true }).then(() => true)")
+    t2 = ctx.new_page()
+    t2.goto(url)
+    wait_editor(t2)
+    t3 = ctx.new_page()
+    t3.goto(url)
+    wait_editor(t3)
+    t3.wait_for_timeout(300)
+
+    # Tab 1 edits and Tab 2 clicks to claim -> Tab 1 steps down, Tab 2 adopts, Tab 3 stays paused.
+    set_field(pg, "name", "From Tab 1")
+    t2.mouse.click(200, 200)
+    t2.wait_for_function("() => document.querySelector('[name=name]')?.value === 'From Tab 1'", timeout=15000)
+    t2.wait_for_timeout(300)
+    claim_badges = (
+        pg.evaluate(BADGE_TEXT_JS),
+        t2.evaluate(BADGE_TEXT_JS),
+        t3.evaluate(BADGE_TEXT_JS),
+    )
+    claim_ok = (
+        OTHER_TAB_LABEL in claim_badges[0]
+        and OTHER_TAB_LABEL not in claim_badges[1]
+        and OTHER_TAB_LABEL in claim_badges[2]
+    )
+
+    # Reload Tab 1 while Tab 2 owns so Tab 1 receives 'taken' + shows quiet .lb-tab-note pill,
+    # then Tab 1 claims back and adopts Tab 2's edit (clearing the pill).
+    set_field(t2, "name", "From Tab 2")
+    cov.save()
+    pg.reload()
+    wait_editor(pg)
+    pg.wait_for_selector(SEL_TAB_NOTE, state="visible", timeout=10000)
+    tab_note_shown = pg.locator(SEL_TAB_NOTE).count() == 1
+    pg.mouse.click(200, 200)
+    pg.wait_for_function("() => document.querySelector('[name=name]')?.value === 'From Tab 2'", timeout=15000)
+    pg.wait_for_timeout(300)
+    tab_note_cleared = pg.locator(SEL_TAB_NOTE).count() == 0
+    reclaim_badges = (
+        pg.evaluate(BADGE_TEXT_JS),
+        t2.evaluate(BADGE_TEXT_JS),
+        t3.evaluate(BADGE_TEXT_JS),
+    )
+    reclaim_ok = (
+        tab_note_shown
+        and tab_note_cleared
+        and OTHER_TAB_LABEL not in reclaim_badges[0]
+        and OTHER_TAB_LABEL in reclaim_badges[1]
+        and OTHER_TAB_LABEL in reclaim_badges[2]
+    )
+
+    # Now Tab 2 claims, then Tab 2 closes (pagehide -> release): strictly ONE of Tab 1 / Tab 3 owns.
+    t2.mouse.click(200, 200)
+    t2.wait_for_function(f"() => !{BADGE_TEXT_JS}.includes({OTHER_TAB_LABEL!r})", timeout=10000)
+    t2.wait_for_timeout(200)
+    t2.close()
+    pg.wait_for_timeout(600)
+    after_close_badges = (
+        pg.evaluate(BADGE_TEXT_JS),
+        t3.evaluate(BADGE_TEXT_JS),
+    )
+    owners_after_close = sum(OTHER_TAB_LABEL not in b for b in after_close_badges)
+    t3.close()
+    record(
+        "52_multitab_handoff_and_three_tab_no_split_brain",
+        claim_ok and reclaim_ok and owners_after_close == 1,
+        f"claim={claim_badges}, reclaim={reclaim_badges}, note={tab_note_shown and tab_note_cleared}, after_close={after_close_badges}",
+    )
 
 
 def check_version_compatibility(pg, cov, record, out, png_path):
@@ -2062,7 +2366,7 @@ def _check_reload_guards(pg, cov, record, deploy):
         "quiet update reload on unedited doc did not open welcome modal",
     )
 
-    pg.click("#lbToolDraw")
+    pg.click(SEL_TOOL_DRAW)
     deploy("99.0.8", bundle=False)
     pg.evaluate(CHECK_UPDATE_FAST_JS)
     time.sleep(0.4)
