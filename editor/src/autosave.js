@@ -6,9 +6,20 @@ import { askConfirm, modal } from './dialogs.js';
 import { documentBytes, reopen } from './document.js';
 import { exportPdf } from './export.js';
 import { app, state } from './state.js';
-import { setSaveBadge } from './status.js';
+import { ensureSaveBadge, setSaveBadge } from './status.js';
 import { hasBytes, idb, migrateSaves, olderSaves, PREV } from './storage.js';
 import { $, nowIso, toast } from './util.js';
+
+// When this tab last wrote the shared save, and how many bytes it wrote. A tab
+// that takes over opens the shared save only when it is newer than that.
+let lastWriteTime = null;
+let lastWriteLength = 0;
+
+const savedAtLabel = (stamp) => `Saved in this browser ${new Date(stamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+
+export function restoreActiveSaveBadge() {
+  setSaveBadge(lastWriteTime ? savedAtLabel(lastWriteTime) : 'Autosave on', 'ok');
+}
 
 // Whether this browser's save holds the open document as it is now. A
 // document with no save key, or autosave off, is never saved.
@@ -32,9 +43,12 @@ export async function autosaveNow(fromTransform = false, { force = false } = {})
   try {
     const bytes = await documentBytes(doc);
     if (a.pdfDocument !== doc || state.saveKey !== id) return;
-    await idb.put(id, { bytes, time: nowIso(), filename: state.filename });
+    const stamp = nowIso();
+    await idb.put(id, { bytes, time: stamp, filename: state.filename });
+    lastWriteTime = stamp;
+    lastWriteLength = bytes.length;
     state.lastHash = hash;
-    setSaveBadge(`Saved in this browser ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`, 'ok');
+    setSaveBadge(savedAtLabel(stamp), 'ok');
   } catch (err) {
     state.lastHash = null;
     console.warn('[typst-editor] autosave failed', err);
@@ -63,9 +77,14 @@ export async function offerRestore({ quiet = false } = {}) {
     await migrateSaves();
     const rec = await idb.get(id);
     if (state.doc !== doc) return;
-    if (imported && id) await keepImport(id, rec, doc);
-    else if (hasBytes(rec)) await restoreSaved(id, rec, doc, quiet);
-    else if (id && !quiet) void welcome(doc);
+    if (imported && id) {
+      await keepImport(id, rec, doc);
+      ensureSaveBadge('Autosave on', 'ok');
+    } else if (hasBytes(rec)) {
+      await restoreSaved(id, rec, doc, quiet);
+      ensureSaveBadge('Autosave on', 'ok');
+    } else if (id && !quiet) void welcome(doc);
+    else ensureSaveBadge('Autosave on', 'ok');
   } finally {
     state.ready = true;
   }
@@ -77,8 +96,12 @@ const fmt = (t) => new Date(t).toLocaleString([], { weekday: 'short', day: 'nume
 // the save, and the earlier save is kept as an older one they can switch back to.
 async function keepImport(id, rec, doc) {
   try {
+    const bytes = await doc.getData();
+    const stamp = nowIso();
     if (hasBytes(rec)) await idb.put(`${PREV}${id}:${rec.time}`, rec);
-    await idb.put(id, { bytes: await doc.getData(), time: nowIso(), filename: state.filename });
+    await idb.put(id, { bytes, time: stamp, filename: state.filename });
+    lastWriteTime = stamp;
+    lastWriteLength = bytes.length;
   } catch (err) {
     console.warn('[typst-editor] could not save the import', err);
     return;
@@ -100,9 +123,40 @@ async function restoreSaved(id, rec, doc, quiet = false) {
     setSaveBadge('Autosave off: your saved work could not be opened', 'warn');
   }
   if (restored) state.restorePending = false;
-  if (quiet && restored) return;
+  if (restored) {
+    lastWriteTime = rec.time;
+    lastWriteLength = rec.bytes?.length || 0;
+  }
+  if (quiet && restored) {
+    ensureSaveBadge('Autosave on', 'ok');
+    return;
+  }
   const older = (await olderSaves(id))[0]; // the newest older save, if any
   showRestoreBar({ id, rec, older, blank, restored });
+}
+
+// Opens the shared save when it holds newer work than this tab wrote or opened:
+// a newer timestamp, or the same stamp with different bytes. Silent (no toast),
+// so a tab that takes focus just carries on with the other tab's work.
+export async function adoptNewerSave() {
+  const id = state.saveKey;
+  if (!id || !state.doc || state.restorePending || state.busy || state.reopening) return false;
+  const rec = await idb.get(id).catch(() => null);
+  if (!hasBytes(rec)) return false;
+  const newer = !lastWriteTime || String(rec.time) > String(lastWriteTime);
+  const sameStampChanged = !!lastWriteTime && String(rec.time) === String(lastWriteTime) && rec.bytes.length !== lastWriteLength;
+  if (!newer && !sameStampChanged) return false;
+  try {
+    state.onTransformStart?.();
+    await reopen(rec.bytes);
+  } catch (err) {
+    console.warn('[typst-editor] could not adopt the newer save', err);
+    return false;
+  }
+  lastWriteTime = rec.time;
+  lastWriteLength = rec.bytes.length;
+  state.lastHash = null; // the adopted work is new to this tab: let autosave record it
+  return true;
 }
 
 // Opens saved bytes again and says how it went.
@@ -237,5 +291,6 @@ async function welcome(doc) {
     ],
   );
   state.restorePending = false;
+  ensureSaveBadge('Autosave on', 'ok');
   if (choice === 'import' && state.doc === doc) app().openFile();
 }

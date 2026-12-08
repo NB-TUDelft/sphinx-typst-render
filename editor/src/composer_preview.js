@@ -83,14 +83,15 @@ function showCellTip(st, sheet, cellEl, msg = CELL_TIP) {
   sheet.querySelector('.lb-pv-cell-hint')?.remove();
   if (!cellEl || st.checking) return;
   const tip = $('div', { class: 'lb-pv-cell-hint', role: 'status' }, msg);
-  const z = st.panZoom?.zoom || 1;
+  // Zoom is layout-driven (the sheet itself is sized up), so rects are
+  // already in the sheet's own CSS pixels: no zoom compensation needed.
   const cr = cellEl.getBoundingClientRect();
   const sr = sheet.getBoundingClientRect();
-  const sw = sr.width / z;
-  const sh = sr.height / z;
-  const left = Math.max(4, Math.min(sw - 170, (cr.left - sr.left) / z));
-  const below = (cr.bottom - sr.top) / z + 4;
-  const above = (cr.top - sr.top) / z - 4;
+  const sw = sr.width;
+  const sh = sr.height;
+  const left = Math.max(4, Math.min(sw - 170, cr.left - sr.left));
+  const below = cr.bottom - sr.top + 4;
+  const above = cr.top - sr.top - 4;
   tip.style.left = `${left}px`;
   if (below + 34 <= sh) tip.style.top = `${below}px`;
   else tip.style.bottom = `${Math.max(4, sh - above)}px`;
