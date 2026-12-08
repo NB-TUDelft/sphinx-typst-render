@@ -205,7 +205,9 @@ export function buildBar() {
     steps = ['lb-c1', 'lb-c2', 'lb-c3', 'lb-c4'];
   const wraps = () => {
     const kids = [...row.children].filter((k) => k.offsetParent);
-    return kids.some((k) => k.offsetTop > kids[0].offsetTop + 8);
+    if (kids.length < 2) return false;
+    const firstBottom = kids[0].offsetTop + kids[0].offsetHeight;
+    return kids.some((k) => k.offsetTop >= firstBottom - 4);
   };
   const compact = () => {
     bar.classList.remove(...steps);
@@ -221,6 +223,7 @@ export function buildBar() {
   };
   window.addEventListener('resize', recompact);
   new MutationObserver(recompact).observe(row, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['hidden'] });
+  document.fonts?.ready?.then(recompact);
   recompact();
   buildSidebar();
   document.addEventListener('click', (e) => {
