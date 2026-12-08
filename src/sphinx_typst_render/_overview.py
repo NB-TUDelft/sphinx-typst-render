@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import datetime
 import html
+import re
 
 from docutils import nodes
 from docutils.parsers.rst import directives
@@ -51,6 +52,23 @@ def _labels(value: str) -> list[str]:
     return [item.strip() for item in value.split(",") if item.strip()]
 
 
+_WEEKLY_START_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?$")
+
+
+def _parse_weekly_start(value: str) -> datetime.datetime | None:
+    """Parse ``YYYY-MM-DD`` or ``YYYY-MM-DD HH:MM`` (or ``T`` separator) as naive local datetime."""
+    match = _WEEKLY_START_RE.fullmatch(value.strip())
+    if not match:
+        return None
+    date_part, time_part = match.groups()
+    try:
+        day = datetime.date.fromisoformat(date_part)
+        clock = datetime.time.fromisoformat(time_part) if time_part else datetime.time(0, 0)
+    except ValueError:
+        return None
+    return datetime.datetime.combine(day, clock)
+
+
 class TypstOverviewDirective(SphinxDirective):
     """List every document the ``typst`` directive offers in this book.
 
@@ -63,11 +81,12 @@ class TypstOverviewDirective(SphinxDirective):
     ``:highlight:`` repeats the named entries (their ``:label:``, comma
     separated) in a box on top, headed ``:highlight-title:`` ("Highlight").
 
-    ``:highlight-weekly: Week 3, 2026-11-21`` fills that box by the calendar
-    instead: the group "Week 3" from that date, the group after it seven days
-    later, and so on. The reader's browser picks the box for today, so the
-    page needs no rebuild; before the first date and after the last group
-    there is no box.
+    ``:highlight-weekly: Week 3, 2026-11-21`` (or with a 24-hour local switch
+    time, ``Week 3, 2026-11-20 18:00``) fills that box by the calendar instead:
+    the group "Week 3" from that date/time, the group after it seven days
+    later, and so on. The reader's browser picks the active box in its local
+    time zone, so the page needs no rebuild; before the first window and after
+    the last group ends there is no box.
     """
 
     has_content = False
@@ -85,13 +104,13 @@ class TypstOverviewDirective(SphinxDirective):
         node["weekly"] = None
         if "highlight-weekly" in self.options:
             group, _, start = self.options["highlight-weekly"].rpartition(",")
-            try:
-                day = datetime.date.fromisoformat(start.strip())
-            except ValueError:
-                day = None
-            if not group.strip() or day is None:
-                raise self.error(":highlight-weekly: takes a group and its first day, like 'Week 3, 2026-11-21'")
-            node["weekly"] = (group.strip(), day.isoformat())
+            moment = _parse_weekly_start(start)
+            if not group.strip() or moment is None:
+                raise self.error(
+                    ":highlight-weekly: takes a group and its start date (with optional HH:MM), "
+                    "like 'Week 3, 2026-11-21' or 'Week 3, 2026-11-20 18:00'"
+                )
+            node["weekly"] = (group.strip(), moment.strftime("%Y-%m-%dT%H:%M"))
         return [node]
 
 
@@ -177,19 +196,20 @@ def render(app, docname: str, node: overview) -> str:
     return "\n".join(parts)
 
 
-#: Unhides the weekly box whose dates hold today, in the reader's own time zone.
+#: Unhides the weekly box whose [from, until) window holds now, in the reader's own time zone.
 _SHOW_TODAY = (
     "<script>(function () {"
     " var d = new Date(), p = function (n) { return String(n).padStart(2, '0'); };"
-    " var today = d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());"
+    " var now = d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate())"
+    " + 'T' + p(d.getHours()) + ':' + p(d.getMinutes());"
     " document.currentScript.parentNode.querySelectorAll('[data-from]').forEach(function (box) {"
-    " if (box.dataset.from <= today && today < box.dataset.until) box.hidden = false; });"
+    " if (box.dataset.from <= now && now < box.dataset.until) box.hidden = false; });"
     " })();</script>"
 )
 
 
 def _weekly(node: overview, groups: dict[str, list[str]], docname: str) -> list[str]:
-    """One hidden box per group from the named one on, each with its seven days."""
+    """One hidden box per group from the named one on, each with its seven-day window."""
     if not node.get("weekly"):
         return []
     first, start = node["weekly"]
@@ -202,11 +222,11 @@ def _weekly(node: overview, groups: dict[str, list[str]], docname: str) -> list[
             location=docname,
         )
         return []
-    day = datetime.date.fromisoformat(start)
+    origin = datetime.datetime.fromisoformat(start)
     boxes = []
     for step, title in enumerate(titles[titles.index(first) :]):
-        begin = day + datetime.timedelta(weeks=step)
-        end = begin + datetime.timedelta(weeks=1)
+        begin = (origin + datetime.timedelta(weeks=step)).strftime("%Y-%m-%dT%H:%M")
+        end = (origin + datetime.timedelta(weeks=step + 1)).strftime("%Y-%m-%dT%H:%M")
         boxes.append(
             f'<section class="typst-overview-highlight" data-from="{begin}" data-until="{end}" hidden>'
             + _group(node["highlight_title"], groups[title])

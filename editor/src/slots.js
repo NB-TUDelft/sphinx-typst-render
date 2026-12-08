@@ -6,11 +6,48 @@ import { getImageFile, imageRecord } from './images.js';
 import { app, state } from './state.js';
 import { $, toast } from './util.js';
 
+let hoverBound = false;
+let hoveredSlot = null;
+
+function setHovered(slot) {
+  if (hoveredSlot === slot) return;
+  hoveredSlot?.classList.remove('lb-hover');
+  hoveredSlot = slot;
+  hoveredSlot?.classList.add('lb-hover');
+}
+
+function bindSlotHover() {
+  if (hoverBound) return;
+  const viewer = document.getElementById('viewer');
+  if (!viewer) return;
+  hoverBound = true;
+  viewer.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'touch') return;
+    const page = e.target instanceof Element ? e.target.closest('.page') : null;
+    if (!page) {
+      setHovered(null);
+      return;
+    }
+    let hit = null;
+    for (const el of page.querySelectorAll('.lb-slot.lb-filled')) {
+      const r = el.getBoundingClientRect();
+      if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
+        hit = el;
+        break;
+      }
+    }
+    setHovered(hit);
+  });
+  viewer.addEventListener('pointerleave', () => setHovered(null));
+}
+
 // Slot buttons sit on top of the page, inside the reserved box.
 export function decoratePage(pageNumber) {
+  bindSlotHover();
   const pv = app().pdfViewer.getPageView(pageNumber - 1);
   if (!pv?.div) return;
   pv.div.querySelectorAll('.lb-slot').forEach((e) => {
+    if (e === hoveredSlot) hoveredSlot = null;
     e.remove();
   });
   for (const slot of state.slots) {

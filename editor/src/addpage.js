@@ -574,10 +574,7 @@ function renderPreviewText(st, lay, item, checkMode) {
   Object.assign(box.style, pctStyle(toPct(item.rect, lay.W, lay.H)));
   if (!checkMode) {
     box.append($('span', { class: 'lb-pv-placeholder' }, item.label ? `${item.label} (text)` : 'Type here'));
-    box.addEventListener('click', () => {
-      st.selected = item.index;
-      renderCompose(st);
-    });
+    box.addEventListener('click', () => selectPreviewBlock(st, item.index));
   }
   return box;
 }
@@ -590,10 +587,7 @@ function renderPreviewImage(st, lay, item, checkMode) {
     Object.assign(slot.style, pctStyle(toPct(cell.rect, lay.W, lay.H)));
     slot.append($('span', { class: 'lb-pv-placeholder' }, 'Insert image'));
     if (!checkMode) {
-      slot.addEventListener('click', () => {
-        st.selected = item.index;
-        renderCompose(st);
-      });
+      slot.addEventListener('click', () => selectPreviewBlock(st, item.index));
     }
     frag.append(slot);
   }
@@ -932,8 +926,8 @@ function renderCompose(st, focusSel = null) {
   const target =
     (focusSel && st.dlg.querySelector(`${focusSel}:not(:disabled)`)) ||
     (prevFocusId && st.dlg.querySelector(`#${CSS.escape(prevFocusId)}:not(:disabled)`)) ||
-    (!st.dlg.contains(document.activeElement) ? st.dlg.querySelector('select:not(:disabled), button:not(:disabled)') : null);
-  target?.focus?.();
+    (prevEl && !st.dlg.contains(document.activeElement) ? st.dlg : null);
+  target?.focus?.({ preventScroll: true });
 }
 
 function renderCheck(st) {
@@ -1079,7 +1073,8 @@ export function askAddPage({ preselect, initial = null, pageNumber = null, check
     st.headEl = $('div', { class: 'lb-add-head' }, st.titleEl, st.usageEl);
     st.previewEl = $('div', { class: 'lb-add-preview-wrap' }, st.chkHeadEl, st.previewStageEl, st.capEl, st.chkBarEl);
     const body = $('div', { class: 'lb-add-body' }, st.controlsEl, st.previewEl);
-    st.dlg = $('div', { class: 'lb-modal lb-add-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': isEdit ? 'Edit page' : 'Add page' }, st.headEl, st.topRowEl, body, st.actionsEl);
+    const scroll = $('div', { class: 'lb-add-scroll' }, st.headEl, st.topRowEl, body);
+    st.dlg = $('div', { class: 'lb-modal lb-add-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': isEdit ? 'Edit page' : 'Add page', tabindex: '-1' }, scroll, st.actionsEl);
 
     const overlay = $(
       'div',
