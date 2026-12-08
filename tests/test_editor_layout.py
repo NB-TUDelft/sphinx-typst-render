@@ -307,10 +307,55 @@ def test_layout_engine_bounds_and_overlaps() -> None:
 
 
 PAGE_FORMAT_CHECK = r"""
-import { cellKey, headerKey, normalizeSpec, slotKey, textKey } from %s;
+import { cellKey, cleanHeightFrac, headerKey, imageHeightBounds, layoutPage, normalizeSpec, slotKey, textKey } from %s;
 import { CURRENT_LAYOUT_VERSION, keptKeysForSpec, lossMessage, pageEditability, readPageData } from %s;
 
-if (CURRENT_LAYOUT_VERSION !== 3) throw new Error(`Expected CURRENT_LAYOUT_VERSION === 3, got ${CURRENT_LAYOUT_VERSION}`);
+if (CURRENT_LAYOUT_VERSION !== 4) throw new Error(`Expected CURRENT_LAYOUT_VERSION === 4, got ${CURRENT_LAYOUT_VERSION}`);
+
+// v4 image heightFrac: omitted when Auto, preserved when set, clamps safely without squeezing siblings.
+const soloShrink = layoutPage({
+  exercise: 'Solo',
+  blocks: [{ id: '0', type: 'image', cols: 1, rows: 1, heightFrac: 0.35 }],
+});
+if (!soloShrink.fits) throw new Error('Expected solo shrunk image to fit');
+const soloH = soloShrink.items[0].rect[3] - soloShrink.items[0].rect[1];
+if (Math.abs(soloH / soloShrink.availH - 0.35) > 0.02) throw new Error(`Expected ~35%% solo image height, got ${soloH / soloShrink.availH}`);
+if (soloShrink.freeH < soloShrink.availH * 0.5) throw new Error('Expected whitespace below solo shrunk image');
+
+const twoPinnedSpec = {
+  exercise: 'Two pinned',
+  blocks: [
+    { id: '0', type: 'image', cols: 1, rows: 1, heightFrac: 0.4 },
+    { id: '1', type: 'image', cols: 1, rows: 1, heightFrac: 0.3 },
+    { id: '2', type: 'text', size: 'md' },
+  ],
+};
+const b0 = imageHeightBounds(twoPinnedSpec, 0);
+const b1 = imageHeightBounds(twoPinnedSpec, 1);
+if (!b0 || !b1) throw new Error('Expected imageHeightBounds for both pinned images');
+if (b0.maxFrac >= 0.72) throw new Error(`Expected block 0 maxFrac to reserve pinned block 1 + text minH, got ${b0.maxFrac}`);
+if (cleanHeightFrac(null) !== null || cleanHeightFrac(0) !== null || cleanHeightFrac(0.4567) !== 0.457) {
+  throw new Error('Unexpected cleanHeightFrac behavior');
+}
+
+// v4 round-trip preserves heightFrac when set and omits it when Auto.
+const v4Info = {
+  added: true,
+  kind: 'image',
+  exercise: 'V4 Image',
+  id: 'pv4',
+  layout: {
+    v: 4,
+    exercise: 'V4 Image',
+    blocks: [{ id: '0', type: 'image', cols: 2, rows: 1, heightFrac: 0.42 }],
+    fields: {},
+    slots: { [slotKey('0', 0, 0)]: 'pv4_b0_r1c1' },
+  },
+};
+const r4 = readPageData(v4Info, new Map(), [], {});
+if (!r4.editable || r4.version !== 4 || r4.initial.blocks[0].heightFrac !== 0.42) {
+  throw new Error(`Unexpected v4 decode: ${JSON.stringify(r4)}`);
+}
 
 // v3: direct fields/slots lookup (zero regex), block reordering has zero loss, dropping col/slot warns.
 const norm = normalizeSpec({
@@ -519,8 +564,8 @@ if (!r0.editable || r0.version !== 0 || r0.initial.blocks[0].cols !== 2 || r0.in
 if (r0.filledSlots.get(slotKey('0', 0, 1))?.slotName !== 'pv0_r1c2') throw new Error('v0 slot mismatch');
 if (r0.oldValues.get(textKey('1')) !== 'Photo notes') throw new Error('v0 notes mismatch');
 
-// Future version (v > 3) and non-added pages are safely rejected.
-if (pageEditability({ added: true, id: 'pfut', layout: { v: 4, blocks: [] } }).editable) throw new Error('Future v4 should not be editable');
+// Future version (v > 4) and non-added pages are safely rejected.
+if (pageEditability({ added: true, id: 'pfut', layout: { v: 5, blocks: [] } }).editable) throw new Error('Future v5 should not be editable');
 if (pageEditability({ added: false }).editable) throw new Error('Template page should not be editable');
 
 // Verify keptKeysForSpec keeps empty cells and drops filled headers.

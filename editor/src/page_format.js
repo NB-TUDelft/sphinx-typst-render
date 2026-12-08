@@ -4,9 +4,10 @@
 //   v1: 1.1.4 flexible composer ({ blocks: [...] }, 1-based field names)
 //   v2: 1.1.5 / 1.1.6 single-kind picker ({ v: 2, kind, [kind], fields, slots })
 //   v3: flexible block composer with stable IDs and explicit fields/slots maps
+//   v4: adds optional heightFrac on image blocks (omitted when Auto)
 import { cellKey, cleanLabel, defaultImageBlock, defaultTableBlock, defaultTextBlock, headerKey, nextBlockId, normalizeSpec, slotKey, textKey } from './layout.js';
 
-export const CURRENT_LAYOUT_VERSION = 3;
+export const CURRENT_LAYOUT_VERSION = 4;
 
 const V0_NOTES_LABEL = 'Notes';
 const VALID_BLOCK_TYPES = new Set(['text', 'image', 'table']);
@@ -20,7 +21,7 @@ export function pageEditability(info) {
   if (typeof lay.v === 'number' && lay.v > CURRENT_LAYOUT_VERSION) {
     return { editable: false, reason: 'This page was created by a newer version of the editor and cannot be edited here.' };
   }
-  if (lay.v === CURRENT_LAYOUT_VERSION && Array.isArray(lay.blocks) && lay.blocks.length > 0 && lay.blocks.every((b) => b && VALID_BLOCK_TYPES.has(b.type))) {
+  if ((lay.v === 3 || lay.v === CURRENT_LAYOUT_VERSION) && Array.isArray(lay.blocks) && lay.blocks.length > 0 && lay.blocks.every((b) => b && VALID_BLOCK_TYPES.has(b.type))) {
     return { editable: true, reason: null };
   }
   if (lay.v === 2 && VALID_V2_KINDS.has(lay.kind)) {
@@ -45,8 +46,9 @@ function copyIfPresent(oldValues, fieldValues, logicalKey, fieldName) {
   if (typeof fieldName === 'string' && fieldValues.has(fieldName)) oldValues.set(logicalKey, fieldValues.get(fieldName));
 }
 
-// v3: direct lookup from LogbookPageLayout.fields and LogbookPageLayout.slots (zero regex).
-function readV3(info, fieldValues, imagesMap, generalExercise) {
+// v3 / v4: direct lookup from LogbookPageLayout.fields and LogbookPageLayout.slots (zero regex).
+// v3 image blocks omit heightFrac and normalize cleanly to Auto.
+function readV3OrV4(info, fieldValues, imagesMap, generalExercise) {
   const lay = info.layout;
   const initial = normalizeSpec({ exercise: info.exercise || lay.exercise || generalExercise, subtitle: lay.subtitle || '', blocks: lay.blocks });
   const oldValues = new Map();
@@ -57,7 +59,7 @@ function readV3(info, fieldValues, imagesMap, generalExercise) {
   for (const [skey, slotName] of Object.entries(lay.slots || {})) {
     if (typeof slotName === 'string') slotMap.set(skey, slotName);
   }
-  return { editable: true, version: 3, initial, oldValues, slotMap, filledSlots: buildFilledSlots(slotMap, imagesMap) };
+  return { editable: true, version: lay.v, initial, oldValues, slotMap, filledSlots: buildFilledSlots(slotMap, imagesMap) };
 }
 
 function readV2Image(lay, fields, fieldValues, oldValues, slotMap) {
@@ -264,7 +266,7 @@ function readV0(info, fieldValues, pageSlots, imagesMap, generalExercise) {
 export function readPageData(info, fieldValuesByName, pageSlots, imagesMap, generalExercise = 'General / other') {
   const ed = pageEditability(info);
   if (!ed.editable) return ed;
-  if (info.layout?.v === CURRENT_LAYOUT_VERSION) return readV3(info, fieldValuesByName, imagesMap, generalExercise);
+  if (info.layout?.v === 3 || info.layout?.v === CURRENT_LAYOUT_VERSION) return readV3OrV4(info, fieldValuesByName, imagesMap, generalExercise);
   if (info.layout?.v === 2) return readV2(info, fieldValuesByName, imagesMap, generalExercise);
   if (Array.isArray(info.layout?.blocks)) return readV1(info, fieldValuesByName, pageSlots, imagesMap, generalExercise);
   return readV0(info, fieldValuesByName, pageSlots, imagesMap, generalExercise);

@@ -22,7 +22,7 @@ export const MAX_TABLE_ROWS = 15;
 export const IMG_GRID_MAX = { cols: 3, rows: 6 };
 export const TITLE_MAX = 120;
 export const SUBTITLE_MAX = 120;
-export const DEFAULT_SUBTITLE = 'Added page';
+export const DEFAULT_SUBTITLE = '';
 
 const PAGE_MIN = 300;
 const PAGE_MAX = 3000;
@@ -105,14 +105,24 @@ export function defaultTextBlock(opts = {}) {
   };
 }
 
+export function cleanHeightFrac(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return Math.min(1, Math.round(n * 1000) / 1000);
+}
+
 export function defaultImageBlock(opts = {}) {
-  return {
+  const out = {
     id: opts.id ? String(opts.id) : '0',
     type: 'image',
     label: cleanLabel(opts.label, ''),
     cols: clamp(opts.cols ?? 1, 1, IMG_GRID_MAX.cols, 1),
     rows: clamp(opts.rows ?? 1, 1, IMG_GRID_MAX.rows, 1),
   };
+  const hf = cleanHeightFrac(opts.heightFrac);
+  if (hf !== null) out.heightFrac = hf;
+  return out;
 }
 
 function normalizeTableLabels(block, rows, cols) {
@@ -199,7 +209,7 @@ export function pageTitle(exercise) {
 }
 
 export function pageSubtitle(subtitle) {
-  return cleanSubtitle(subtitle) || DEFAULT_SUBTITLE;
+  return cleanSubtitle(subtitle);
 }
 
 function estimateLines(text, availW, charPt) {
@@ -312,7 +322,8 @@ function blockMetrics(block) {
     const rows = clamp(block.rows ?? 1, 1, IMG_GRID_MAX.rows, 1);
     const cols = clamp(block.cols ?? 1, 1, IMG_GRID_MAX.cols, 1);
     const minH = labelH + rows * MIN_IMG_ROW_H + (rows - 1) * IMG_GAP;
-    return { fixed: 0, minH, weight: rows * 1.4, labelH, rows, cols };
+    const heightFrac = cleanHeightFrac(block.heightFrac);
+    return { fixed: 0, minH, weight: heightFrac === null ? rows * 1.4 : 0, heightFrac, labelH, rows, cols };
   }
   const size = TEXT_WEIGHTS[block.size] ? block.size : 'md';
   return { fixed: 0, minH: labelH + MIN_TEXT_H, weight: TEXT_WEIGHTS[size], labelH, size };
@@ -444,6 +455,30 @@ function buildTableItem(index, block, m, top, height, availW) {
   };
 }
 
+function allocateHeights(blocks, metrics, availH, minTotal) {
+  const heights = metrics.map((m) => m.minH);
+  let remaining = Math.max(0, availH - minTotal);
+
+  for (let i = 0; i < blocks.length; i++) {
+    const m = metrics[i];
+    if (blocks[i].type === 'image' && m.heightFrac !== null) {
+      const wantExtra = Math.max(0, m.heightFrac * availH - m.minH);
+      const grant = Math.min(wantExtra, remaining);
+      heights[i] = m.minH + grant;
+      remaining -= grant;
+    }
+  }
+
+  const totalWeight = metrics.reduce((sum, m) => sum + m.weight, 0);
+  if (totalWeight > 0 && remaining > 0) {
+    for (let i = 0; i < blocks.length; i++) {
+      const m = metrics[i];
+      if (m.weight > 0) heights[i] += remaining * (m.weight / totalWeight);
+    }
+  }
+  return heights;
+}
+
 export function layoutPage(rawSpec, size, headingLines, subtitleLines) {
   const { width: W, height: H } = pageSize(size?.width, size?.height);
   const availW = W - 2 * MARGIN;
@@ -453,10 +488,10 @@ export function layoutPage(rawSpec, size, headingLines, subtitleLines) {
   const title = pageTitle(spec.exercise);
   const subtitle = pageSubtitle(spec.subtitle);
   const lines = headingLines ?? estimateHeadingLines(title, availW);
-  const subLines = subtitleLines ?? estimateSubtitleLines(subtitle, availW);
+  const subLines = subtitle ? (subtitleLines ?? estimateSubtitleLines(subtitle, availW)) : 0;
   const subLineStep = 11;
   const subY = H - MARGIN - 12 - lines * 15 - 2;
-  const contentTop = subY - (subLines - 1) * subLineStep - 12;
+  const contentTop = subLines > 0 ? subY - (subLines - 1) * subLineStep - 12 : H - MARGIN - 12 - lines * 15 - 6;
   const contentBottom = MARGIN;
   const availH = contentTop - contentBottom;
 
@@ -466,15 +501,13 @@ export function layoutPage(rawSpec, size, headingLines, subtitleLines) {
   const colsOk = metrics.every((m) => !m.table || m.table.cols <= maxTableCols(availW, m.table.numbered));
   const fits = blocks.length > 0 && availW >= MIN_COL_W && availH > 0 && minTotal <= availH + 0.01 && colsOk;
 
-  const extra = Math.max(0, availH - minTotal);
-  const totalWeight = metrics.reduce((sum, m) => sum + m.weight, 0);
+  const heights = allocateHeights(blocks, metrics, availH, minTotal);
   const singleText = blocks.length === 1 && blocks[0].type === 'text';
 
   let cursor = contentTop;
   const items = blocks.map((block, index) => {
     const m = metrics[index];
-    const share = totalWeight > 0 ? extra * (m.weight / totalWeight) : 0;
-    const height = m.fixed > 0 ? m.fixed : m.minH + share;
+    const height = heights[index];
     const top = cursor;
     cursor -= height + BLOCK_GAP;
     if (block.type === 'table') return buildTableItem(index, block, m, top, height, availW);
@@ -498,6 +531,47 @@ export function layoutPage(rawSpec, size, headingLines, subtitleLines) {
     usedH,
     freeH: Math.max(0, availH - usedH),
     items,
+  };
+}
+
+// Compute the allowed [min, max] height bounds (in points and as fractions of
+// availH) for image block `index`, preserving fixed/auto blocks' minH and other
+// already-pinned image blocks' current heights.
+export function imageHeightBounds(rawSpec, index, size, headingLines, subtitleLines) {
+  const lay = layoutPage(rawSpec, size, headingLines, subtitleLines);
+  const spec = Array.isArray(rawSpec?.blocks) && rawSpec.blocks.length ? normalizeSpec(rawSpec) : { blocks: [] };
+  const blocks = spec.blocks;
+  if (index < 0 || index >= blocks.length || blocks[index].type !== 'image' || lay.availH <= 0) return null;
+
+  const metrics = blocks.map(blockMetrics);
+  const gaps = Math.max(0, blocks.length - 1) * BLOCK_GAP;
+  const itemHeight = (it, m) => it.rect[3] - it.rect[1] + m.labelH;
+  const curH = itemHeight(lay.items[index], metrics[index]);
+  const minH = metrics[index].minH;
+
+  let reservedOther = 0;
+  for (let j = 0; j < blocks.length; j++) {
+    if (j === index) continue;
+    const mj = metrics[j];
+    if (blocks[j].type === 'image' && mj.heightFrac !== null) reservedOther += itemHeight(lay.items[j], mj);
+    else reservedOther += mj.minH;
+  }
+  const maxH = Math.max(minH, lay.availH - reservedOther - gaps);
+
+  const autoBlocks = blocks.map((b, i) => (i === index ? { ...b, heightFrac: null } : b));
+  const autoLay = layoutPage({ ...spec, blocks: autoBlocks }, size, headingLines, subtitleLines);
+  const autoH = itemHeight(autoLay.items[index], metrics[index]);
+
+  return {
+    availH: lay.availH,
+    minH,
+    maxH,
+    currentH: curH,
+    autoH,
+    minFrac: Math.min(1, minH / lay.availH),
+    maxFrac: Math.min(1, maxH / lay.availH),
+    currentFrac: Math.min(1, curH / lay.availH),
+    autoFrac: Math.min(1, autoH / lay.availH),
   };
 }
 
