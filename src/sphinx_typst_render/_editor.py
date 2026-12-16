@@ -48,7 +48,7 @@ DEFAULTS: dict[str, object] = {
     # Old key or stem -> new key, for renumbered or merged documents. Either
     # {"keys": {...}} or the mapping itself.
     "aliases": {},
-    # Exports wrap every answer in invisible [[<label_prefix>:...]] labels.
+    # Prefix for parked editable layer, image stamps, and PDF keywords.
     "label_prefix": "FORM",
     # What the documents are called in the editor's messages.
     "noun": "worksheet",
@@ -57,6 +57,8 @@ DEFAULTS: dict[str, object] = {
     "brand": "",
     # Shown after an export.
     "export_message": "Exported. You can come back to change it and export again.",
+    # Whether the editor's menu offers downloading an unflattened AcroForm copy.
+    "show_save_copy": True,
     # Whether the editor's menu offers Print. Ctrl+P prints either way.
     "show_print": True,
     # Whether the editor's menu links back to the page that opened it (only
@@ -95,6 +97,7 @@ def settings(config) -> dict[str, object]:
         "nounPlural": merged["noun_plural"],
         "brand": str(merged["brand"]),
         "exportMessage": str(merged["export_message"]),
+        "showSaveCopy": bool(merged["show_save_copy"]),
         "showPrint": bool(merged["show_print"]),
         "showBack": bool(merged["show_back"]),
     }

@@ -141,7 +141,7 @@ export function buildBar() {
     );
   ui.menu.append(
     menuItem('lbMenuOpen', 'Import PDF', () => importPdf()),
-    menuItem('lbMenuSave', 'Download to keep filling in elsewhere (tablet, PDF app)', () => a().saveCopy()),
+    ...(config.showSaveCopy ? [menuItem('lbMenuSave', 'Download to keep filling in elsewhere (tablet, PDF app)', () => a().saveCopy())] : []),
     ...(config.showPrint ? [menuItem('lbMenuPrint', 'Print…', () => a().print())] : []),
     ...(config.showBack && config.backUrl
       ? [
