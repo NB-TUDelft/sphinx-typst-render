@@ -4,7 +4,7 @@ import { AnnotationEditorParamsType, AnnotationEditorType } from 'pdfjs-dist';
 import { importPdf } from './autosave.js';
 import { config } from './config.js';
 import { askConfirm } from './dialogs.js';
-import { exportPdf } from './export.js';
+import { downloadTabletPdf, exportPdf } from './export.js';
 import { pageEditability } from './page_format.js';
 import { addPage, deleteCurrentPage, editCurrentPage } from './pages.js';
 import { buildSidebar, setSidebar, side } from './sidebar.js';
@@ -15,6 +15,17 @@ import { $, svgIcon, toast } from './util.js';
 
 const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+const titleFromId = (id) => (id || capital(config.noun)).replace(new RegExp(`_${escapeRegExp(config.noun)}$`, 'i'), '').replaceAll('_', ' ');
+function initialIdFromUrl() {
+  const file = new URLSearchParams(location.search).get('file');
+  if (!file) return null;
+  try {
+    const seg = decodeURIComponent(new URL(file, location.href).pathname.split('/').pop() || '');
+    return seg.replace(/\.pdf$/i, '') || null;
+  } catch {
+    return null;
+  }
+}
 
 const S = 'fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"';
 const ICONS = {
@@ -65,7 +76,9 @@ export function buildBar() {
   };
   const a = () => app();
 
-  ui.title = $('div', { class: 'lb-title' }, config.brand ? $('span', { class: 'lb-mark' }, config.brand) : null, $('span', { class: 'lb-name' }, capital(config.noun)));
+  const initialName = titleFromId(state.id || initialIdFromUrl());
+  ui.title = $('div', { class: 'lb-title' }, config.brand ? $('span', { class: 'lb-mark' }, config.brand) : null, $('span', { class: 'lb-name' }, initialName));
+  document.title = `${initialName} · ${config.brand ? config.brand + ' ' : ''}${config.noun}`;
   ui.pageInput = $('input', { id: 'lbPageNumber', class: 'lb-page-input', type: 'text', inputmode: 'numeric', 'aria-label': 'Page number', value: '1' });
   ui.pageInput.addEventListener('change', () => {
     const n = Number.parseInt(ui.pageInput.value, 10);
@@ -117,7 +130,9 @@ export function buildBar() {
   const tools = $('div', { class: 'lb-tools-wrap' }, toolGroup, ui.style);
 
   ui.edit = btn('lbEditPage', 'Edit this page', 'editPage', editCurrentPage, { text: 'Edit page' });
+  ui.edit.hidden = true;
   ui.del = btn('lbDeletePage', 'Delete this page', 'trash', deleteCurrentPage, { cls: 'lb-danger-ghost', text: 'Delete page' });
+  ui.del.hidden = true;
   const pages = $('div', { class: 'lb-group', role: 'group', 'aria-label': 'Add or edit pages' }, btn('lbAddPage', 'Add a page at the end', 'addPage', addPage, { text: 'Add page' }), ui.edit, ui.del);
 
   const badge = $('span', { id: 'lbSaveBadge', class: 'lb-status', role: 'status' }, '');
@@ -141,7 +156,7 @@ export function buildBar() {
     );
   ui.menu.append(
     menuItem('lbMenuOpen', 'Import PDF', () => importPdf()),
-    ...(config.showSaveCopy ? [menuItem('lbMenuSave', 'Download to keep filling in elsewhere (tablet, PDF app)', () => a().saveCopy())] : []),
+    ...(config.showSaveCopy ? [menuItem('lbMenuSave', 'Download for tablet / handwriting', () => downloadTabletPdf())] : []),
     ...(config.showPrint ? [menuItem('lbMenuPrint', 'Print…', () => a().print())] : []),
     ...(config.showBack && config.backUrl
       ? [
@@ -343,7 +358,7 @@ export function syncZoom() {
 }
 export function syncTitle() {
   if (!ui.title) return;
-  const name = (state.id || capital(config.noun)).replace(new RegExp(`_${escapeRegExp(config.noun)}$`, 'i'), '').replaceAll('_', ' ');
+  const name = titleFromId(state.id);
   ui.title.querySelector('.lb-name').textContent = name;
   document.title = `${name} · ${config.brand ? config.brand + ' ' : ''}${config.noun}`;
 }

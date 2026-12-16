@@ -708,12 +708,18 @@ def _check_live_hints_and_export(pg, record, pages):
     record("28_zoom", zooms[1] != zooms[0] and zooms[3] != zooms[2] and zooms[4] != zooms[3], " → ".join(zooms))
 
     pg.click(SEL_MORE)
+    pg.click(SEL_MENU_SAVE)
     with pg.expect_download(timeout=30000) as download:
-        pg.click(SEL_MENU_SAVE)
-    copy = OUT_DIR / "editable_copy.pdf"
+        pg.click("#lbOverflowOk")
+    copy = OUT_DIR / "tablet_copy.pdf"
     download.value.save_as(copy)
-    record("29_download_editable_copy", PDF_ACROFORM in PdfReader(copy).trailer["/Root"], "the copy keeps its form")
-    return copy
+    copy_root = PdfReader(copy).trailer["/Root"]
+    record(
+        "29_download_tablet_copy",
+        PDF_ACROFORM not in copy_root and "/FORMEditable" not in copy_root,
+        "flattened copy without form or parked editable layer",
+    )
+    return exported
 
 
 def check_editing_flows(pg, cov, record):
@@ -997,9 +1003,8 @@ def _check_mixed_and_table_edits(pg, cov, record, png_path, tbl_page, tbl_fields
     pg.click(ADD_CONFIRM)
     pg.wait_for_selector(SEL_UNDO_CLOSE, state="visible", timeout=30000)
     pg.click(SEL_UNDO_CLOSE)
-    pg.click(SEL_MORE)
     with pg.expect_download(timeout=30000) as ink_dl:
-        pg.click(SEL_MENU_SAVE)
+        pg.evaluate("window.typstRenderEditor.saveCopy()")
     ink_path = OUT_DIR / "ink_edited.pdf"
     ink_dl.value.save_as(ink_path)
     ink_kept = any(
@@ -1557,9 +1562,8 @@ class _CompatHarness:
             self.pg.wait_for_selector(SEL_WELCOME, state="detached", timeout=10000)
 
     def save_editable_bytes(self):
-        self.pg.click(SEL_MORE)
         with self.pg.expect_download(timeout=30000) as dl:
-            self.pg.click(SEL_MENU_SAVE)
+            self.pg.evaluate("window.typstRenderEditor.saveCopy()")
         return Path(dl.value.path()).read_bytes()
 
     def upload_photo_to_slot(self, slot_name):
