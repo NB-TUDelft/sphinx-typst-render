@@ -6,7 +6,7 @@
  *   - image boxes: an "Insert image" button on each img_* field; the image is
  *     fitted inside the box and tagged with its section
  *   - its own toolbar, and an Export button that writes a flattened hand-in
- *     PDF with invisible [[<labelPrefix>:...]] labels around every answer;
+ *     PDF with /LogbookFields metadata around every answer;
  *     the export parks its editable layer inside itself, so opening it here
  *     again puts the fields back and the student can keep working on it
  *   - adding and editing Image, Text, and Table pages at the end, and

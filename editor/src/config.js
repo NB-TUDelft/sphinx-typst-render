@@ -30,10 +30,9 @@ export const config = {
   keyPattern: given.keyPattern ? new RegExp(given.keyPattern) : null,
   // Old key or stem -> new key, for renumbered or merged documents.
   aliases: given.aliases?.keys || {},
-  // Exported PDFs wrap every answer in invisible [[<labelPrefix>:...]] labels,
-  // so code can read them back. The same prefix names image stamps
-  // (<tag>-slot:) and the PDF keywords, which keeps exports from one site
-  // recognisable.
+  // The prefix names image stamps (<tag>-slot:), the parked editable layer
+  // (<labelPrefix>Editable), and the PDF keywords, keeping exports from one
+  // site recognisable.
   labelPrefix,
   slotPrefix: `${tag}-slot:`,
   // Catalog and page key the export parks the editable layer under, so the
@@ -47,6 +46,10 @@ export const config = {
   // Optional short mark in front of the title, e.g. a course code.
   brand: given.brand || '',
   exportMessage: given.exportMessage || 'Exported. You can come back to change it and export again.',
+  // Whether the menu offers downloading an unflattened AcroForm copy
+  // ("Download to keep filling in elsewhere"). A book can hide it (show_save_copy: false)
+  // so students always download a flattened Export PDF that keeps fill-in boxes parked.
+  showSaveCopy: given.showSaveCopy !== false,
   // Whether the menu offers Print. A book can hide it (show_print: false);
   // Ctrl+P goes through the viewer's print rendering either way.
   showPrint: given.showPrint !== false,

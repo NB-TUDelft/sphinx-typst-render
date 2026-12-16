@@ -399,7 +399,7 @@ def run_suite():
                 text1 = r.pages[0].extract_text()
                 record(
                     "07b_loose_photo_labelled",
-                    loose == ["loose:1-1"] and 'loose="1-1"' in text1,
+                    loose == ["loose:1-1"] and "[[FORM:" not in text1 and short_answer in text1,
                     f"loose images={loose}",
                 )
 
