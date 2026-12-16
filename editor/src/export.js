@@ -57,12 +57,12 @@ const slotMeta = (name) => state.images['slot:' + name] || {};
 // it back (unparked() in document.js). The photos and drawings are stored
 // once, shared by both, so the file barely grows.
 
-export async function flattenedBytes(decide = askOverflow) {
+export async function flattenedBytes(decide = askOverflow, { park = true } = {}) {
   const a = app();
   finishEditing();
   const x = await exportContext(a);
   const ownPages = x.pl.getPageCount();
-  parkLayers(x);
+  if (park) parkLayers(x);
   for (const [pageIndex, page] of x.pl.getPages().entries()) flattenPage(x, page, pageIndex);
   await x.regular.ensureFor(x.texts.map((t) => `${t.value}\n${t.label}`).join('\n'));
   // Answers that do not fit their (fixed) box: ask once, then move or shrink.
@@ -71,7 +71,7 @@ export async function flattenedBytes(decide = askOverflow) {
   if (!choice) return null; // export cancelled
   for (const o of over) settleOverflow(x, o, choice[o.name]);
   drawAnswers(x);
-  return finish(x, ownPages);
+  return finish(x, ownPages, { park });
 }
 
 // What one export works with: the document, its font chain, and the record
@@ -333,11 +333,16 @@ function drawAnswers({ texts, regular }) {
   }
 }
 
-// The form parked beside the pages' layers, a record of what the export
-// holds, and the saved bytes.
-function finish({ pl, ctx, exact }, ownPages) {
+// The form parked beside the pages' layers (when `park` is true), a record
+// of what the export holds, and the saved bytes.
+function finish({ pl, ctx, exact }, ownPages, { park = true } = {}) {
   const acroRef = pl.catalog.get(N('AcroForm'));
-  pl.catalog.set(N(PARK), ctx.obj({ Version: 1, PageCount: ownPages, ...(acroRef ? { AcroForm: acroRef } : {}) }));
+  if (park) {
+    pl.catalog.set(N(PARK), ctx.obj({ Version: 1, PageCount: ownPages, ...(acroRef ? { AcroForm: acroRef } : {}) }));
+  } else {
+    pl.catalog.delete(N(PARK));
+    for (const page of pl.getPages()) page.node.delete(N(PARK));
+  }
   pl.catalog.delete(N('AcroForm'));
   pl.setKeywords([config.keywords]);
   pl.setProducer(config.producer);
@@ -369,6 +374,25 @@ export async function exportPdf() {
     console.error('[typst-editor] export failed', err);
     setSaveBadge('Export failed', 'warn');
     toast('Export failed: ' + err.message, 8000);
+  } finally {
+    state.busy = false;
+    document.body.classList.remove('lb-busy');
+  }
+}
+
+// Download a flattened, directly submittable copy without live AcroForm boxes
+// or a parked editable layer, for handwriting on a tablet.
+export async function downloadTabletPdf() {
+  if (!app()?.pdfDocument) return;
+  if (state.busy) return;
+  state.busy = true;
+  document.body.classList.add('lb-busy');
+  try {
+    const bytes = await flattenedBytes(askOverflow, { park: false });
+    if (!bytes) return;
+    app().downloadManager.downloadData(bytes, (state.id || config.noun) + '.pdf', 'application/pdf');
+  } catch (err) {
+    console.error('[typst-editor] tablet download failed', err);
   } finally {
     state.busy = false;
     document.body.classList.remove('lb-busy');

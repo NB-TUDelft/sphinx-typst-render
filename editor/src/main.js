@@ -286,6 +286,7 @@ globalThis.typstRenderEditor = {
   autosaveNow,
   checkForUpdate,
   exportPdf,
+  saveCopy: () => app().saveCopy(),
   // Export bytes with a scripted overflow choice ('all' | 'overflow' | 'shrink'), and the items it was asked about.
   exportBytesWith: async (pick) => {
     let asked = [];
